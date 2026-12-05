@@ -45,7 +45,7 @@ public sealed class AnimeClickIntegratedMetadata(AnimeClickTmdbClient tmdb, Anim
         if (configuration.EnableStudios && AnimeClickMetadataText.Labels(target.Studios).Length == 0)
             target.Studios = AnimeClickMetadataText.Labels(Array(root, "production_companies").Select(v => String(v, "name") ?? ""));
         if (configuration.EnableProductionLocations && target.ProductionLocations.Length == 0)
-            target.ProductionLocations = AnimeClickMetadataText.Labels(Array(root, "production_countries").Select(v => String(v, "iso_3166_1") ?? ""));
+            target.ProductionLocations = AnimeClickMetadataText.Labels(Array(root, "production_countries").Select(v => AnimeClickItalianLabels.Country(String(v, "iso_3166_1")) ?? ""));
         if (target is Series series)
         {
             series.Status ??= String(root, "status") switch

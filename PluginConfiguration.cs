@@ -142,6 +142,16 @@ public class PluginConfiguration : BasePluginConfiguration
     /// </summary>
     public string AiApiKey { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Servizi AI di riserva, provati in ordine quando quello principale non risponde, rifiuta la
+    /// chiave o ha esaurito la quota. Al massimo <see cref="MaxAiFallbackProfiles"/>; ognuno ha la
+    /// sua chiave, che come quella principale non segue mai una destinazione diversa.
+    /// </summary>
+    public AnimeClickAiProfile[] AiFallbackProfiles { get; set; } = [];
+
+    /// <summary>Quante riserve si possono configurare.</summary>
+    internal const int MaxAiFallbackProfiles = 3;
+
     /// <summary>Allows translation only when a model and an endpoint are also configured.</summary>
     public bool EnableAiTranslation { get; set; } = true;
 
@@ -367,8 +377,9 @@ public class PluginConfiguration : BasePluginConfiguration
             ConfigurationLimits.RequestDelayMinimum,
             ConfigurationLimits.RequestDelayMaximum);
         BaseUrl = ConfigurationLimits.NormalizeBaseUrl(BaseUrl);
+        var profilesChanged = SanitizeAiFallbackProfiles();
 
-        return original != (
+        return profilesChanged || original != (
             MinPosterWidth,
             TranslationCacheHours,
             EpisodeTranslationTimeoutSec,
@@ -379,5 +390,42 @@ public class PluginConfiguration : BasePluginConfiguration
             BaseUrl,
             SetupCompletedVersion,
             CommunitySharingMode);
+    }
+
+    /// <summary>
+    /// Keeps at most <see cref="MaxAiFallbackProfiles"/> reserves, drops entries with nothing in them
+    /// and gives every reserve a stable id, which the page and the key rule use to recognise it.
+    /// </summary>
+    private bool SanitizeAiFallbackProfiles()
+    {
+        var changed = false;
+        var kept = new System.Collections.Generic.List<AnimeClickAiProfile>();
+        foreach (var profile in AiFallbackProfiles ?? [])
+        {
+            if (profile is null
+                || (string.IsNullOrWhiteSpace(profile.Endpoint) && string.IsNullOrWhiteSpace(profile.Model)
+                    && string.IsNullOrWhiteSpace(profile.Provider)))
+            {
+                changed = true;
+                continue;
+            }
+
+            if (kept.Count == MaxAiFallbackProfiles)
+            {
+                changed = true;
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(profile.Id) || kept.Exists(p => p.Id == profile.Id))
+            {
+                profile.Id = System.Guid.NewGuid().ToString("N");
+                changed = true;
+            }
+
+            kept.Add(profile);
+        }
+
+        if (changed || AiFallbackProfiles is null) AiFallbackProfiles = kept.ToArray();
+        return changed;
     }
 }

@@ -117,6 +117,13 @@ public sealed class AnimeClickDiagnosticReport
                     nameof(PluginConfiguration.EpisodeLayoutOverrides) => CountOverrides(text),
                     _ => string.IsNullOrWhiteSpace(text) ? NotSet : Set
                 },
+                // Each reserve as the main service is shown: provider and model, where it is, whether a key is set.
+                AnimeClickAiProfile[] reserves => reserves.Select(r => string.Join(" · ",
+                    string.IsNullOrWhiteSpace(r.Provider) ? NotSet : r.Provider,
+                    string.IsNullOrWhiteSpace(r.Model) ? NotSet : r.Model,
+                    DescribeEndpoint(r.Endpoint),
+                    "chiave " + (string.IsNullOrWhiteSpace(r.ApiKey) ? NotSet : Set),
+                    r.Enabled ? "attiva" : "spenta")).ToArray(),
                 null => null,
                 _ => value.GetType().Name
             };

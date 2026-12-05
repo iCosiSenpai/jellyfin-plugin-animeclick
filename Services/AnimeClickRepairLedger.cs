@@ -430,7 +430,10 @@ public sealed class AnimeClickRepairLedger : IDisposable
             configuration.BaseUrl, configuration.EnableEpisodeSynopsisTranslation,
             configuration.TmdbApiKey, configuration.EnableTvdbSynopsis, configuration.TvdbApiKey,
             configuration.EnableAiTranslation, configuration.AiProvider,
-            configuration.AiEndpoint, configuration.AiModel, configuration.AiApiKey
+            configuration.AiEndpoint, configuration.AiModel, configuration.AiApiKey,
+            // A reserve added or changed is a new source too.
+            (configuration.AiFallbackProfiles ?? []).Where(p => p is { Enabled: true })
+                .Select(p => new[] { p.Provider, p.Endpoint, p.Model, p.ApiKey }).ToArray()
         });
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
     }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -139,18 +140,20 @@ public class AnimeClickAiTranslator
             return null;
         }
 
-        var dialect = AnimeClickAiProviders.ResolveDialect(configuration.AiProvider, configuration.AiEndpoint);
-        var model = configuration.AiModel.Trim();
-        var apiKey = configuration.AiApiKey?.Trim() ?? string.Empty;
+        // The cache belongs to the chain, keyed by its first service: a translation made by a reserve
+        // while the first one was down is reused once it is back, and the work key the queue derives
+        // from the same profile keeps pointing at it.
+        var targets = Targets(configuration);
+        var chainKey = targets[0];
         var cacheKey = BuildTranslationCacheKey(
             cacheScope,
             sourceIdentity,
             fieldName,
             sourceLanguage,
             targetLanguage,
-            model,
-            endpointUri.AbsoluteUri,
-            apiKey,
+            chainKey.Model,
+            chainKey.Endpoint.AbsoluteUri,
+            chainKey.ApiKey,
             plain);
         var cacheHours = configuration.TranslationCacheHours <= 0
             ? int.MaxValue
@@ -175,83 +178,35 @@ public class AnimeClickAiTranslator
                 return cached;
             }
 
-            var body = AnimeClickAiProviders.BuildRequestBody(dialect, model,
-                fieldName == "episode-title" ? TitleSystemPrompt : fieldName.EndsWith(".name", StringComparison.Ordinal) ? AnimeTitlePrompt
-                : fieldName is "metadata.tags" or "metadata.genres" ? LabelsPrompt : SystemPrompt, plain);
-            using var client = _httpClientFactory.CreateClient(AnimeClickHttp.ClientName);
-            client.Timeout = TimeSpan.FromSeconds(
-                Math.Clamp(configuration.EpisodeTranslationTimeoutSec, 5, 120));
-            client.MaxResponseContentBufferSize = MaximumResponseBytes;
-
-            using var request = new HttpRequestMessage(HttpMethod.Post, endpointUri)
+            foreach (var target in targets)
             {
-                Content = new StringContent(body, Encoding.UTF8, "application/json")
-            };
+                var breaker = BreakerFor(target);
+                if (!breaker.TryEnter(out _))
+                {
+                    continue;
+                }
 
-            ApplyAuthHeaders(request, dialect, apiKey, endpointUri);
+                var (outcome, translated) = await TranslateWithAsync(target, fieldName, sourceIdentity, plain, configuration, cancellationToken)
+                    .ConfigureAwait(false);
+                RecordOutcome(target, breaker, outcome);
+                if (outcome == AnimeClickAiOutcome.Ok)
+                {
+                    if (publishToCache)
+                    {
+                        await _cache.SetAsync(cacheKey, translated!, cancellationToken).ConfigureAwait(false);
+                    }
 
-            using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-            {
-                // Wrong key, exhausted quota or an unknown model all land here, and at Debug
-                // they were indistinguishable from "this episode has no synopsis".
-                _logger.LogWarning(
-                    "AiTranslator: endpoint returned {Status} for field={Field} model={Model}",
-                    response.StatusCode,
-                    fieldName,
-                    model);
-                return null;
+                    return translated;
+                }
+
+                // The service answered and the answer did not fit the field: the next service would be
+                // asked the same thing about the same text, so the chain stops here.
+                if (outcome == AnimeClickAiOutcome.Rejected)
+                {
+                    return null;
+                }
             }
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            if (IsResponseTruncated(dialect, json))
-            {
-                _logger.LogWarning(
-                    "AiTranslator: endpoint truncated the translation at its output limit for field={Field} model={Model}",
-                    fieldName,
-                    model);
-                return null;
-            }
-
-            var translated = ParseTranslatedContent(
-                json,
-                AnimeClickAiProviders.ResolveReplyMarker(dialect),
-                AnimeClickAiProviders.ResolveReplyAnchor(dialect))?.Trim();
-            if (string.IsNullOrWhiteSpace(translated))
-            {
-                return null;
-            }
-
-            if (fieldName == "episode-title" && (AnimeClickEpisodeTitleFallback.CleanTitle(translated) is null
-                || AnimeClickMetadataLanguageDetector.IsEnglishEpisodeTitle(translated)
-                || string.Equals(translated, plain, StringComparison.OrdinalIgnoreCase))) return null;
-            if (fieldName.EndsWith(".name", StringComparison.Ordinal) && AnimeClickMetadataText.Title(translated) is null) return null;
-            if (fieldName.EndsWith(".overview", StringComparison.Ordinal) && AnimeClickMetadataText.Clean(translated) is null) return null;
-            if (fieldName is "metadata.tags" or "metadata.genres")
-            {
-                using var source = JsonDocument.Parse(plain);
-                if (source.RootElement.ValueKind != JsonValueKind.Array
-                    || AnimeClickAnimeTextFallback.ParseLabels(translated, source.RootElement.GetArrayLength()).Length == 0) return null;
-            }
-
-            if (publishToCache)
-            {
-                await _cache.SetAsync(cacheKey, translated, cancellationToken).ConfigureAwait(false);
-            }
-
-            return translated;
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(
-                ex,
-                "AiTranslator: translation failed for field={Field} source={Source}",
-                fieldName,
-                sourceIdentity);
             return null;
         }
         finally
@@ -259,6 +214,233 @@ public class AnimeClickAiTranslator
             TranslationGate.Release();
         }
     }
+
+    /// <summary>
+    /// One attempt with one service. Never throws except for the caller's cancellation: every other
+    /// failure becomes an outcome, which decides whether the chain moves on and the service rests.
+    /// </summary>
+    private async Task<(AnimeClickAiOutcome Outcome, string? Text)> TranslateWithAsync(
+        AnimeClickAiTarget target,
+        string fieldName,
+        string sourceIdentity,
+        string plain,
+        PluginConfiguration configuration,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var body = AnimeClickAiProviders.BuildRequestBody(target.Dialect, target.Model,
+                fieldName == "episode-title" ? TitleSystemPrompt : fieldName.EndsWith(".name", StringComparison.Ordinal) ? AnimeTitlePrompt
+                : fieldName is "metadata.tags" or "metadata.genres" ? LabelsPrompt : SystemPrompt, plain);
+            using var client = _httpClientFactory.CreateClient(AnimeClickHttp.ClientName);
+            client.Timeout = TimeSpan.FromSeconds(
+                Math.Clamp(configuration.EpisodeTranslationTimeoutSec, 5, 120));
+            client.MaxResponseContentBufferSize = MaximumResponseBytes;
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, target.Endpoint)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            };
+
+            ApplyAuthHeaders(request, target.Dialect, target.ApiKey, target.Endpoint);
+
+            using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                // Wrong key, exhausted quota or an unknown model all land here, and at Debug
+                // they were indistinguishable from "this episode has no synopsis".
+                _logger.LogWarning(
+                    "AiTranslator: {Service} returned {Status} for field={Field} model={Model}",
+                    target.DisplayName,
+                    response.StatusCode,
+                    fieldName,
+                    target.Model);
+                return (ClassifyStatus((int)response.StatusCode), null);
+            }
+
+            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (IsResponseTruncated(target.Dialect, json))
+            {
+                _logger.LogWarning(
+                    "AiTranslator: {Service} truncated the translation at its output limit for field={Field} model={Model}",
+                    target.DisplayName,
+                    fieldName,
+                    target.Model);
+                return (AnimeClickAiOutcome.BadOutput, null);
+            }
+
+            var translated = ParseTranslatedContent(
+                json,
+                AnimeClickAiProviders.ResolveReplyMarker(target.Dialect),
+                AnimeClickAiProviders.ResolveReplyAnchor(target.Dialect))?.Trim();
+            if (string.IsNullOrWhiteSpace(translated))
+            {
+                return (AnimeClickAiOutcome.BadOutput, null);
+            }
+
+            return IsAcceptable(fieldName, plain, translated)
+                ? (AnimeClickAiOutcome.Ok, translated)
+                : (AnimeClickAiOutcome.Rejected, null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is TaskCanceledException or TimeoutException)
+        {
+            _logger.LogWarning("AiTranslator: {Service} did not answer in time for field={Field} source={Source}",
+                target.DisplayName, fieldName, sourceIdentity);
+            return (AnimeClickAiOutcome.Timeout, null);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "AiTranslator: translation with {Service} failed for field={Field} source={Source}",
+                target.DisplayName,
+                fieldName,
+                sourceIdentity);
+            return (ex is HttpRequestException ? AnimeClickAiOutcome.Server : AnimeClickAiOutcome.BadOutput, null);
+        }
+    }
+
+    /// <summary>Whether a reply is a usable value for the field it was asked for.</summary>
+    internal static bool IsAcceptable(string fieldName, string plain, string translated)
+    {
+        if (fieldName == "episode-title" && (AnimeClickEpisodeTitleFallback.CleanTitle(translated) is null
+            || AnimeClickMetadataLanguageDetector.IsEnglishEpisodeTitle(translated)
+            || string.Equals(translated, plain, StringComparison.OrdinalIgnoreCase))) return false;
+        if (fieldName.EndsWith(".name", StringComparison.Ordinal) && AnimeClickMetadataText.Title(translated) is null) return false;
+        if (fieldName.EndsWith(".overview", StringComparison.Ordinal) && AnimeClickMetadataText.Clean(translated) is null) return false;
+        if (fieldName is "metadata.tags" or "metadata.genres")
+        {
+            try
+            {
+                using var source = JsonDocument.Parse(plain);
+                return source.RootElement.ValueKind == JsonValueKind.Array
+                    && AnimeClickAnimeTextFallback.ParseLabels(translated, source.RootElement.GetArrayLength()).Length > 0;
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>What an HTTP status says about the service, for the chain.</summary>
+    internal static AnimeClickAiOutcome ClassifyStatus(int status) => status switch
+    {
+        401 or 403 => AnimeClickAiOutcome.Auth,
+        402 or 429 => AnimeClickAiOutcome.Quota,
+        >= 500 => AnimeClickAiOutcome.Server,
+        _ => AnimeClickAiOutcome.Config
+    };
+
+    private void RecordOutcome(AnimeClickAiTarget target, AnimeClickCircuitBreaker breaker, AnimeClickAiOutcome outcome)
+    {
+        _lastOutcomes[target.Key] = (outcome, DateTimeOffset.UtcNow);
+        if (outcome is AnimeClickAiOutcome.Ok or AnimeClickAiOutcome.Rejected or AnimeClickAiOutcome.BadOutput)
+        {
+            // It answered: whatever the answer was worth, the service is up.
+            breaker.RecordSuccess();
+            return;
+        }
+
+        if (breaker.RecordFailure())
+        {
+            _logger.LogWarning(
+                "AiTranslator: {Service} paused until {RetryAt} after {Outcome}; the next configured service takes over",
+                target.DisplayName,
+                breaker.RetryAt,
+                outcome);
+        }
+    }
+
+    // One breaker per service, shared by every caller (the translator is a singleton): a key that was
+    // refused for one synopsis is refused for the next hundred too. Keyed by destination, model and
+    // key, so editing a service starts it afresh.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, AnimeClickCircuitBreaker> _breakers = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (AnimeClickAiOutcome Outcome, DateTimeOffset At)> _lastOutcomes = new();
+
+    internal AnimeClickCircuitBreaker BreakerFor(AnimeClickAiTarget target)
+        => _breakers.GetOrAdd(target.Key, _ => new AnimeClickCircuitBreaker(
+            "AI " + target.DisplayName, 1, TimeSpan.FromMinutes(5), TimeSpan.FromHours(6)));
+
+    /// <summary>
+    /// The services the chain tries, in order: the main one, then each enabled reserve. Only those
+    /// that can actually be called are listed, so an incomplete reserve is skipped, never tried.
+    /// Empty when translation is switched off.
+    /// </summary>
+    internal static IReadOnlyList<AnimeClickAiTarget> Targets(PluginConfiguration configuration)
+    {
+        var targets = new List<AnimeClickAiTarget>();
+        if (configuration is null || !configuration.EnableAiTranslation)
+        {
+            return targets;
+        }
+
+        AddTarget(targets, "main", configuration.AiProvider, configuration.AiEndpoint, configuration.AiModel, configuration.AiApiKey);
+        foreach (var reserve in configuration.AiFallbackProfiles ?? [])
+        {
+            if (reserve is { Enabled: true })
+            {
+                AddTarget(targets, reserve.Id, reserve.Provider, reserve.Endpoint, reserve.Model, reserve.ApiKey);
+            }
+        }
+
+        return targets;
+    }
+
+    private static void AddTarget(List<AnimeClickAiTarget> targets, string slot, string? provider, string? endpoint, string? model, string? apiKey)
+    {
+        if (string.IsNullOrWhiteSpace(model) || !TryNormalizeEndpoint(endpoint, out var endpointUri))
+        {
+            return;
+        }
+
+        var preset = AnimeClickAiProviders.Resolve(provider ?? string.Empty);
+        var key = apiKey?.Trim() ?? string.Empty;
+        if (preset.RequiresApiKey && key.Length == 0)
+        {
+            return;
+        }
+
+        var trimmedModel = model.Trim();
+        var identity = ShortHash(endpointUri.AbsoluteUri) + ShortHash(trimmedModel) + ShortHash(key);
+        if (targets.Exists(t => t.Key == identity))
+        {
+            return;
+        }
+
+        targets.Add(new AnimeClickAiTarget(
+            slot,
+            identity,
+            preset.DisplayName,
+            AnimeClickAiProviders.ResolveDialect(provider ?? string.Empty, endpointUri.AbsoluteUri),
+            endpointUri,
+            trimmedModel,
+            key));
+    }
+
+    /// <summary>The state of each service of the chain, without secrets, for the page.</summary>
+    public IReadOnlyList<AnimeClickAiTargetStatus> Status(PluginConfiguration configuration)
+        => Targets(configuration).Select(target =>
+        {
+            var breaker = _breakers.TryGetValue(target.Key, out var found) ? found : null;
+            var last = _lastOutcomes.TryGetValue(target.Key, out var outcome) ? outcome : default((AnimeClickAiOutcome, DateTimeOffset)?);
+            return new AnimeClickAiTargetStatus
+            {
+                Slot = target.Slot,
+                Service = target.DisplayName,
+                Model = target.Model,
+                Paused = breaker?.IsOpen == true,
+                RetryAtUtc = breaker?.RetryAt?.UtcDateTime,
+                LastOutcome = last?.Item1.ToString(),
+                LastOutcomeUtc = last?.Item2.UtcDateTime
+            };
+        }).ToList();
 
     /// <summary>
     /// Accepts an absolute endpoint with no embedded credentials, query or fragment. HTTPS is
@@ -351,18 +533,9 @@ public class AnimeClickAiTranslator
     /// </summary>
     internal static bool IsConfigured(PluginConfiguration configuration, out Uri endpointUri)
     {
-        endpointUri = null!;
-        if (configuration is null
-            || !configuration.EnableAiTranslation
-            || string.IsNullOrWhiteSpace(configuration.AiModel)
-            || !TryNormalizeEndpoint(configuration.AiEndpoint, out endpointUri))
-        {
-            return false;
-        }
-
-        var preset = AnimeClickAiProviders.Resolve(configuration.AiProvider);
-        return !preset.RequiresApiKey
-            || !string.IsNullOrWhiteSpace(configuration.AiApiKey);
+        var targets = Targets(configuration);
+        endpointUri = targets.Count > 0 ? targets[0].Endpoint : null!;
+        return targets.Count > 0;
     }
 
     /// <summary>
@@ -842,3 +1015,60 @@ public sealed class AnimeClickAiModelsResult
     public string? ErrorMessage { get; set; }
     public List<string> Models { get; set; } = [];
 }
+
+/// <summary>How one attempt with one AI service ended.</summary>
+public enum AnimeClickAiOutcome
+{
+    /// <summary>A usable translation.</summary>
+    Ok,
+
+    /// <summary>The service answered, but not with a usable value for this field: the chain stops.</summary>
+    Rejected,
+
+    /// <summary>Truncated, empty or unreadable reply: the next service is asked.</summary>
+    BadOutput,
+
+    /// <summary>Key refused (401/403).</summary>
+    Auth,
+
+    /// <summary>Quota or plan limit (402/429).</summary>
+    Quota,
+
+    /// <summary>Server error or network failure.</summary>
+    Server,
+
+    /// <summary>No answer in time.</summary>
+    Timeout,
+
+    /// <summary>Any other refusal: unknown model, wrong address.</summary>
+    Config
+}
+
+/// <summary>One service of the translation chain, resolved from the configuration.</summary>
+internal sealed record AnimeClickAiTarget(
+    string Slot,
+    string Key,
+    string DisplayName,
+    AnimeClickAiDialect Dialect,
+    Uri Endpoint,
+    string Model,
+    string ApiKey);
+
+/// <summary>What the page shows of one service of the chain.</summary>
+public sealed class AnimeClickAiTargetStatus
+{
+    public string Slot { get; set; } = string.Empty;
+
+    public string Service { get; set; } = string.Empty;
+
+    public string Model { get; set; } = string.Empty;
+
+    public bool Paused { get; set; }
+
+    public DateTime? RetryAtUtc { get; set; }
+
+    public string? LastOutcome { get; set; }
+
+    public DateTime? LastOutcomeUtc { get; set; }
+}
+

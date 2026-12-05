@@ -181,6 +181,8 @@ public class AnimeClickAniListResolver
         query ($id: Int!) {
           Media(id: $id, type: ANIME) {
             id format episodes status seasonYear averageScore bannerImage
+            description(asHtml: false) genres
+            tags { name rank isMediaSpoiler isGeneralSpoiler }
             startDate { year month day }
             endDate { year month day }
             title { romaji }
@@ -200,7 +202,7 @@ public class AnimeClickAniListResolver
         => id <= 0
             ? Task.FromResult<AnimeClickAniListMedia?>(null)
             : _cache.GetAsync<AnimeClickAniListMedia>(
-                "anilist:media:v1::" + id.ToString(CultureInfo.InvariantCulture),
+                "anilist:media:v2::" + id.ToString(CultureInfo.InvariantCulture),
                 configuration.CacheHours,
                 cancellationToken);
 
@@ -212,7 +214,7 @@ public class AnimeClickAniListResolver
     public async Task<AnimeClickAniListMedia?> GetMediaAsync(int id, PluginConfiguration configuration, CancellationToken cancellationToken)
     {
         if (id <= 0) return null;
-        var cacheKey = "anilist:media:v1::" + id.ToString(CultureInfo.InvariantCulture);
+        var cacheKey = "anilist:media:v2::" + id.ToString(CultureInfo.InvariantCulture);
         var cached = await _cache.GetAsync<AnimeClickAniListMedia>(cacheKey, configuration.CacheHours, cancellationToken).ConfigureAwait(false);
         if (cached is not null) return cached;
         if (string.Equals(await _cache.GetAsync<string>(cacheKey + "::miss", configuration.NegativeCacheHours, cancellationToken).ConfigureAwait(false), "miss", StringComparison.Ordinal))

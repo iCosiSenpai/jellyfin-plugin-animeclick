@@ -41,6 +41,9 @@ public sealed class TestTmdbRequest
 
 public sealed class TestAiRequest
 {
+    /// <summary>Id of the AI reserve whose saved key may be used; empty for the main service.</summary>
+    public string? ProfileId { get; set; }
+
     /// <summary>Identifier of the selected service, empty to use the saved one.</summary>
     public string? Provider { get; set; }
 
@@ -58,6 +61,9 @@ public sealed class TestTvdbRequest
 
 public sealed class TranslationPreviewRequest
 {
+    /// <summary>Id of the AI reserve whose saved key may be used; empty for the main service.</summary>
+    public string? ProfileId { get; set; }
+
     public string? SourceText { get; set; }
     public string? Provider { get; set; }
     public string? Endpoint { get; set; }

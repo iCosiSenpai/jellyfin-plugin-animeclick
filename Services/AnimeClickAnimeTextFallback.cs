@@ -6,7 +6,7 @@ namespace AnimeClick.Plugin.Services;
 
 /// <summary>Completes individual fields only after the caller has tried AnimeClick.</summary>
 public sealed class AnimeClickAnimeTextFallback(AnimeClickTmdbClient tmdb, AnimeClickTvdbClient tvdb,
-    AnimeClickAiTranslator translator, AnimeClickTranslationQueue queue)
+    AnimeClickAiTranslator translator, AnimeClickTranslationQueue queue, AnimeClickAniListResolver? aniList = null)
 {
     public async Task<AnimeClickOverviewResolution> ResolveOverviewAsync(string? native,
         IReadOnlyDictionary<string, string> ids, bool isMovie, string? refreshPath,
@@ -51,6 +51,16 @@ public sealed class AnimeClickAnimeTextFallback(AnimeClickTmdbClient tmdb, Anime
             var english = await tmdb.GetAnimeKeywordsAsync(tagId, isMovie, configuration, token).ConfigureAwait(false);
             target.Tags = await TranslateLabelsAsync(english, "TMDB", tagId, "tags").ConfigureAwait(false);
         }
+        // AniList has no key: without TMDB or TheTVDB it is what still knows the genres and the tags.
+        // Its genres come from a closed list with fixed Italian names; its tags need the AI.
+        if (((configuration.EnableGenres && target.Genres.Length == 0) || (configuration.EnableTags && target.Tags.Length == 0))
+            && await AniListMediaAsync(ids, isMovie, configuration, token).ConfigureAwait(false) is { } media)
+        {
+            if (configuration.EnableGenres && target.Genres.Length == 0)
+                target.Genres = AnimeClickItalianLabels.AniListGenresInItalian(media.Genres);
+            if (configuration.EnableTags && target.Tags.Length == 0 && AnimeClickAiTranslator.IsConfigured(configuration, out _))
+                target.Tags = await TranslateLabelsAsync(media.Tags.ToArray(), "AniList", media.Id, "tags").ConfigureAwait(false);
+        }
 
         async Task<string[]> TranslateLabelsAsync(string[] labels, string provider, int id, string field)
         {
@@ -69,6 +79,9 @@ public sealed class AnimeClickAnimeTextFallback(AnimeClickTmdbClient tmdb, Anime
         if (configuration.EnableTvdbSynopsis && !string.IsNullOrWhiteSpace(configuration.TvdbApiKey) && Id(ids, "Tvdb") is { } tvdbId)
             sources.Add(("TheTVDB", tvdbId));
         if (!string.IsNullOrWhiteSpace(configuration.TmdbApiKey) && Id(ids, "Tmdb") is { } tmdbId) sources.Add(("TMDB", tmdbId));
+        // Last, and only for the synopsis: AniList's English description, which needs no key at all.
+        if (field == "overview" && configuration.EnableAniListMetadata && aniList is not null && Id(ids, "AniList") is { } aniListId)
+            sources.Add(("AniList", aniListId));
         foreach (var source in sources)
             if (Clean(await Fetch(source, true).ConfigureAwait(false)) is { } italian)
                 return AnimeClickOverviewResolution.Found(italian, "native-" + source.Name);
@@ -105,9 +118,27 @@ public sealed class AnimeClickAnimeTextFallback(AnimeClickTmdbClient tmdb, Anime
         return AnimeClickOverviewResolution.None(AnimeClickRepairOutcome.NoSource, "no-valid-external-text");
 
         string? Clean(string? value) => field == "name" ? AnimeClickMetadataText.Title(value) : AnimeClickMetadataText.Clean(value);
-        Task<string?> Fetch((string Name, int Id) source, bool italian) => source.Name == "TMDB"
-            ? tmdb.GetAnimeTextAsync(source.Id, isMovie, italian ? "it-IT" : "en-US", field, configuration, token)
-            : tvdb.GetAnimeTextAsync(source.Id, isMovie, italian ? "ita" : "eng", field, configuration, token);
+        Task<string?> Fetch((string Name, int Id) source, bool italian) => source.Name switch
+        {
+            "TMDB" => tmdb.GetAnimeTextAsync(source.Id, isMovie, italian ? "it-IT" : "en-US", field, configuration, token),
+            "AniList" => italian ? Task.FromResult<string?>(null) : AniListDescriptionAsync(source.Id),
+            _ => tvdb.GetAnimeTextAsync(source.Id, isMovie, italian ? "ita" : "eng", field, configuration, token)
+        };
+
+        async Task<string?> AniListDescriptionAsync(int id)
+        {
+            var media = await aniList!.GetMediaAsync(id, configuration, token).ConfigureAwait(false);
+            return media is not null && AnimeClickAniListMetadata.Agrees(media, isMovie, null) ? media.Description : null;
+        }
+    }
+
+    /// <summary>The AniList entry of the work, when AniList is enabled and the entry is of the right kind.</summary>
+    private async Task<AnimeClick.Plugin.Models.AnimeClickAniListMedia?> AniListMediaAsync(IReadOnlyDictionary<string, string> ids,
+        bool isMovie, PluginConfiguration configuration, CancellationToken token)
+    {
+        if (!configuration.EnableAniListMetadata || aniList is null || Id(ids, "AniList") is not { } id) return null;
+        var media = await aniList.GetMediaAsync(id, configuration, token).ConfigureAwait(false);
+        return media is not null && AnimeClickAniListMetadata.Agrees(media, isMovie, null) ? media : null;
     }
 
     internal static string[] ParseLabels(string? json, int expectedCount)

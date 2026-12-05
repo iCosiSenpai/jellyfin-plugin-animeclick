@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -320,15 +321,17 @@ public sealed class AnimeClickTranslationQueue : IDisposable
             return false;
         }
 
+        // The same key the translator caches under: the chain's first service.
+        var first = AnimeClickAiTranslator.Targets(configuration)[0];
         workKey = AnimeClickAiTranslator.BuildTranslationCacheKey(
             cacheScope,
             sourceIdentity,
             fieldName,
             sourceLanguage,
             targetLanguage,
-            configuration.AiModel.Trim(),
+            first.Model,
             endpointUri.AbsoluteUri,
-            configuration.AiApiKey?.Trim() ?? string.Empty,
+            first.ApiKey,
             plain);
         return true;
     }
@@ -560,6 +563,10 @@ public sealed class AnimeClickTranslationQueue : IDisposable
             AiApiKey = source.AiApiKey,
             AiEndpoint = source.AiEndpoint,
             AiModel = source.AiModel,
+            AiFallbackProfiles = (source.AiFallbackProfiles ?? []).Select(p => new AnimeClickAiProfile
+            {
+                Id = p.Id, Provider = p.Provider, Endpoint = p.Endpoint, Model = p.Model, ApiKey = p.ApiKey, Enabled = p.Enabled
+            }).ToArray(),
             EpisodeTranslationTimeoutSec = source.EpisodeTranslationTimeoutSec,
             TranslationCacheHours = source.TranslationCacheHours,
             NegativeCacheHours = source.NegativeCacheHours

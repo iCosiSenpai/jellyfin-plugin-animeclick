@@ -1187,7 +1187,7 @@ public class AnimeClickDiagnosticsController : ControllerBase
             return BadRequest(new { error = "request body is required" });
         }
 
-        var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
+        var config = StoredAiProfile(Plugin.Instance?.Configuration ?? new PluginConfiguration(), request.ProfileId);
         if (!TryResolveAiProfile(
                 request.Provider,
                 request.Endpoint,
@@ -1213,6 +1213,36 @@ public class AnimeClickDiagnosticsController : ControllerBase
                 cancellationToken)
             .ConfigureAwait(false);
         return Ok(result);
+    }
+
+    /// <summary>
+    /// Each service of the translation chain in order, with whether it is resting after a failure.
+    /// No key, no address: only what the page shows.
+    /// </summary>
+    [HttpGet("AiStatus")]
+    public ActionResult<IReadOnlyList<AnimeClickAiTargetStatus>> AiStatus()
+        => Ok(_translator.Status(Plugin.Instance?.Configuration ?? new PluginConfiguration()));
+
+    /// <summary>
+    /// The saved configuration as seen by one AI service: for a reserve, its own saved provider,
+    /// address, model and key stand where the main service's are, so the rule that a saved key never
+    /// follows another destination applies to it unchanged. An unknown id is a reserve not saved yet:
+    /// it has nothing saved, so only a key typed in the request can be used.
+    /// </summary>
+    internal static PluginConfiguration StoredAiProfile(PluginConfiguration stored, string? profileId)
+    {
+        if (string.IsNullOrWhiteSpace(profileId)) return stored;
+        var reserve = (stored.AiFallbackProfiles ?? []).FirstOrDefault(p => p is not null && p.Id == profileId);
+        return new PluginConfiguration
+        {
+            AiProvider = reserve?.Provider ?? string.Empty,
+            AiEndpoint = reserve?.Endpoint ?? string.Empty,
+            AiModel = reserve?.Model ?? string.Empty,
+            AiApiKey = reserve?.ApiKey ?? string.Empty,
+            EnableAiTranslation = stored.EnableAiTranslation,
+            EpisodeTranslationTimeoutSec = stored.EpisodeTranslationTimeoutSec,
+            TranslationCacheHours = stored.TranslationCacheHours
+        };
     }
 
     /// <summary>The selectable AI services, so the configuration page never hardcodes the list.</summary>
@@ -1250,7 +1280,7 @@ public class AnimeClickDiagnosticsController : ControllerBase
             return BadRequest(new { error = "sourceText must not exceed 8000 characters" });
         }
 
-        var stored = Plugin.Instance?.Configuration ?? new PluginConfiguration();
+        var stored = StoredAiProfile(Plugin.Instance?.Configuration ?? new PluginConfiguration(), request.ProfileId);
         if (!TryResolveAiProfile(
                 request.Provider,
                 request.Endpoint,

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace AnimeClick.Plugin.Models;
 
@@ -27,6 +28,18 @@ public sealed class AnimeClickAniListMedia
     public List<AnimeClickAniListPerson> Staff { get; set; } = [];
     public List<AnimeClickAniListRelation> Relations { get; set; } = [];
 
+    /// <summary>English description, without AniList's markup and its trailing source credit.</summary>
+    public string? Description { get; set; }
+
+    /// <summary>AniList genres, from its closed English list.</summary>
+    public List<string> Genres { get; set; } = [];
+
+    /// <summary>The descriptive tags worth showing: relevant, not spoilers, at most <see cref="MaxTags"/>.</summary>
+    public List<string> Tags { get; set; } = [];
+
+    internal const int MaxTags = 15;
+    internal const int MinimumTagRank = 60;
+
     /// <summary>The year the entry started airing, from the season or else from the start date.</summary>
     public int? Year => SeasonYear ?? StartDate?.Year;
 
@@ -48,6 +61,17 @@ public sealed class AnimeClickAniListMedia
             CoverUrl = Text(Child(media, "coverImage"), "extraLarge") ?? Text(Child(media, "coverImage"), "large"),
             BannerUrl = Text(media, "bannerImage")
         };
+
+        result.Description = CleanDescription(Text(media, "description"));
+        foreach (var genre in Items(Child(media, "genres")))
+            if (genre.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(genre.GetString())) result.Genres.Add(genre.GetString()!.Trim());
+        foreach (var tag in Items(Child(media, "tags")))
+        {
+            if (result.Tags.Count == MaxTags) break;
+            if (Text(tag, "name") is not { } name || Int(tag, "rank") is not >= MinimumTagRank
+                || Bool(tag, "isMediaSpoiler") || Bool(tag, "isGeneralSpoiler")) continue;
+            result.Tags.Add(name);
+        }
 
         var trailer = Child(media, "trailer");
         if (string.Equals(Text(trailer, "site"), "youtube", StringComparison.OrdinalIgnoreCase)) result.TrailerYouTubeId = Text(trailer, "id");
@@ -87,6 +111,23 @@ public sealed class AnimeClickAniListMedia
 
         return result;
     }
+
+    /// <summary>
+    /// AniList descriptions carry line-break tags, italics and a closing "(Source: …)" credit even in
+    /// plain-text mode: the text kept is the description alone.
+    /// </summary>
+    internal static string? CleanDescription(string? description)
+    {
+        if (string.IsNullOrWhiteSpace(description)) return null;
+        var text = Regex.Replace(description, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
+        text = Regex.Replace(text, "<[^>]+>", string.Empty);
+        text = Regex.Replace(text, @"[\(\[]\s*(?:Source\s*:|Fonte\s*:|Written by\b)[^\)\]]*[\)\]]\s*$", string.Empty, RegexOptions.IgnoreCase);
+        text = Regex.Replace(text, @"\n{3,}", "\n\n").Trim();
+        return text.Length == 0 ? null : System.Net.WebUtility.HtmlDecode(text);
+    }
+
+    private static bool Bool(JsonElement element, string name)
+        => Child(element, name) is { ValueKind: JsonValueKind.True };
 
     private static JsonElement Child(JsonElement element, string name)
         => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) ? value : default;

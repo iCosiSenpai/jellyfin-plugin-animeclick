@@ -8,6 +8,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using AnimeClick.Plugin.Configuration;
 using AnimeClick.Plugin.Services;
 using MediaBrowser.Common.Configuration;
@@ -79,10 +80,37 @@ public sealed class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
                 animeClickConfiguration.AiApiKey = string.Empty;
             }
 
+            KeepReserveKeysWithTheirDestination(previous, animeClickConfiguration);
             animeClickConfiguration.Sanitize();
         }
 
         base.UpdateConfiguration(configuration);
+    }
+
+    /// <summary>
+    /// The same rule as the main service, for every reserve: a saved key stays only with the reserve
+    /// (same id) and the destination it was saved for, and is never sent over plain HTTP.
+    /// </summary>
+    internal static void KeepReserveKeysWithTheirDestination(PluginConfiguration? previous, PluginConfiguration next)
+    {
+        foreach (var reserve in next.AiFallbackProfiles ?? [])
+        {
+            if (reserve is null || string.IsNullOrWhiteSpace(reserve.ApiKey)) continue;
+            var saved = previous?.AiFallbackProfiles?.FirstOrDefault(p => p is not null
+                && !string.IsNullOrWhiteSpace(p.Id) && string.Equals(p.Id, reserve.Id, StringComparison.Ordinal));
+            if (saved is not null && string.Equals(saved.ApiKey?.Trim(), reserve.ApiKey.Trim(), StringComparison.Ordinal))
+            {
+                var sameDestination = AnimeClickAiTranslator.TryNormalizeEndpoint(saved.Endpoint, out var savedUri)
+                    && AnimeClickAiTranslator.TryNormalizeEndpoint(reserve.Endpoint, out var nextUri)
+                    && AnimeClickAiTranslator.IsSameDestination(savedUri, nextUri);
+                if (!sameDestination) reserve.ApiKey = string.Empty;
+            }
+
+            if (AnimeClickAiTranslator.TryNormalizeEndpoint(reserve.Endpoint, out var uri) && uri.Scheme != Uri.UriSchemeHttps)
+            {
+                reserve.ApiKey = string.Empty;
+            }
+        }
     }
 
     public override Guid Id => Guid.Parse("1bd83d2a-f1a1-4ee5-a09b-22f4ed1f0a11");
