@@ -17,6 +17,7 @@
 </p>
 
 <p align="center">
+  <a href="#-lettera-aperta-anche-litalia-del-self-hosting-merita-i-suoi-dati">Lettera aperta</a> ·
   <a href="#installazione">Installa in 1 minuto</a> ·
   <a href="#primo-avvio">Primo avvio</a> ·
   <a href="#il-pannello-di-controllo">Pannello di controllo</a> ·
@@ -25,6 +26,67 @@
   <a href="#domande-frequenti">Domande frequenti</a> ·
   <a href="https://github.com/iCosiSenpai/jellyfin-plugin-animeclick/issues">Segnala un problema</a>
 </p>
+
+---
+
+## 📣 Lettera aperta: anche l'Italia del self-hosting merita i suoi dati
+
+> **In breve:** da fine novembre 2026 AnimeClick.it blocca qualsiasi programma con una verifica anti-bot di Cloudflare, e il plugin non riesce più a leggere schede nuove. Non esiste un'API, nemmeno a pagamento. Ho chiesto una soluzione e aspetto risposta. Se vuoi aiutare, [qui sotto](#facciamoci-sentire) trovi come.
+
+### Siamo tanti, e siamo rimasti indietro
+
+In Italia siamo tantissimi a gestire in casa la nostra libreria: Jellyfin, Plex, Emby, Kodi, un NAS in salotto, un mini PC sotto la TV, un vecchio computer in cantina che non si spegne mai. Lo facciamo per passione, per conservare i DVD e i Blu-ray che abbiamo comprato, per avere tutto in un posto solo, per non dipendere da un abbonamento che domani può togliere la serie che stavamo guardando.
+
+Eppure, appena cerchiamo metadati **in italiano**, sbattiamo sempre contro lo stesso muro: **non esiste un servizio ufficiale da interrogare.** Chi scrive un plugin, un'app o un sito negli Stati Uniti trova database aperti, API documentate e chiavi, gratuite o a pagamento. Lo stesso succede in Francia, in Germania, in Giappone, in Brasile. Da noi no. Siamo anni indietro, e non solo rispetto all'America: rispetto a quasi tutti.
+
+Il risultato lo conosce chiunque abbia provato: titoli in inglese, trame mancanti, stagioni accorpate male, adattamenti italiani che esistono da vent'anni ma che nessun programma riesce a trovare. E ogni sviluppatore che prova a rimediare deve arrangiarsi da solo, rifacendo da capo lo stesso lavoro.
+
+### AnimeClick: il patrimonio c'è, la porta no
+
+**AnimeClick.it** è da tanti anni il punto di riferimento per gli anime e i manga in italiano. È costruito dal lavoro enorme di una redazione e di una comunità di volontari, e questo plugin esiste proprio perché quel lavoro è prezioso: titoli italiani, trame, edizioni, doppiaggi, episodi.
+
+Proprio per questo è frustrante che una realtà così grande non offra **nessun modo** di usare quei dati fuori dal sito. Niente API, niente accesso a pagamento, niente licenza per progetti personali, niente per chi vuole costruire un'app, un bot o un sito. Il patrimonio c'è, ma la porta è chiusa.
+
+### Com'è andata
+
+- **Aprile 2026.** Ho scritto ad AnimeClick chiedendo un accesso in sola lettura. Mi hanno risposto che non hanno API, ma che potevo leggere le schede in modo "etico", senza bombardare il sito e con una cache. Ho fatto esattamente così: una richiesta al secondo, cache di 48 ore, solo le pagine necessarie, attribuzione e link alla scheda di AnimeClick in ogni opera.
+- **Fine novembre 2026.** Tutte le pagine del sito sono finite dietro la verifica anti-bot di Cloudflare, senza eccezioni per chi era stato autorizzato. Da quel giorno il plugin non riesce più a leggere schede nuove, e molti di voi mi hanno scritto su GitHub e Instagram per un "errore 403".
+- **Dicembre 2026.** Ho proposto soluzioni concrete e a costo zero per loro: una regola Cloudflare per un solo servizio del progetto, con cache condivisa e limiti stretti, revocabile in qualsiasi momento, oppure un accesso ufficiale **anche a pagamento**. Ho sollecitato e sto ancora aspettando una risposta.
+
+### Cosa chiedo
+
+**Non aggirerò quel blocco.** I dati sono loro, e un progetto che vive di rispetto per le fonti non può comportarsi diversamente. Ma lo dico chiaramente: **un accesso ufficiale, anche a pagamento e anche limitato, lo pagherei volentieri**, e come me chiunque costruisca qualcosa per la comunità italiana.
+
+Non serve niente di complicato:
+- una API in sola lettura, anche con una chiave personale e un limite di richieste;
+- oppure un abbonamento per sviluppatori, o una quota associativa che includa l'accesso;
+- oppure, almeno, una lista consentita per i progetti che si sono presentati e rispettano le regole.
+
+Ci guadagnerebbero tutti: chi fa self-hosting, chi sviluppa app e siti, e AnimeClick stesso, che vedrebbe i propri dati usati **con attribuzione e con un link al sito**, invece che copiati di nascosto da chi non chiede il permesso a nessuno.
+
+### Facciamoci sentire
+
+Una persona sola che scrive è un caso isolato. Cento persone che scrivono con educazione sono un segnale. Se il plugin ti è utile, o ti è stato utile:
+
+1. **Lascia una ⭐ al progetto.** È il modo più semplice per far vedere quanti siamo.
+2. **Racconta la tua esperienza nelle [issue del progetto](https://github.com/iCosiSenpai/jellyfin-plugin-animeclick/issues)**: che server usi, quanti anime hai in libreria, cosa ti manca. Sono i numeri che posso portare ad AnimeClick.
+3. **Scrivi ad AnimeClick, una volta e con gentilezza**, dal modulo di contatto di [AnimeClick.it](https://www.animeclick.it) o nella sezione social del sito. Racconta che usi il plugin per Jellyfin e che vorresti un modo ufficiale, anche a pagamento, per usare i loro dati in casa tua.
+4. **Se sei socio o sostenitore di AnimeClick, dillo.** Chi contribuisce al sito ha più voce di chiunque altro.
+5. **Condividi questa pagina** con chi fa self-hosting, sviluppa app o gestisce una comunità anime italiana.
+
+**Per favore, con rispetto.** Dall'altra parte ci sono volontari che tengono in piedi il sito da anni. Niente spam, niente insulti, niente messaggi a raffica: farebbero solo chiudere la porta per sempre. Un messaggio educato, firmato, che spieghi chi sei e cosa ti serve vale più di cento proteste.
+
+Un esempio, da adattare con parole tue:
+
+> *Ciao, uso AnimeClick e il plugin per Jellyfin che legge le vostre schede per avere la mia libreria anime in italiano. Da fine novembre il plugin non funziona più per via della verifica Cloudflare. Vi chiederei di valutare un accesso ufficiale per questi progetti, anche a pagamento: lo userei volentieri, con attribuzione e link al vostro sito. Grazie per il lavoro che fate.*
+
+### Nel frattempo
+
+Il plugin non si ferma: usa le schede già lette (anche se scadute) e completa ciò che manca con le altre fonti integrate, TMDB, TheTVDB e AniList. Con una chiave TMDB gratuita i titoli e le trame in italiano arrivano comunque per gran parte delle serie. I dettagli sono in [Come lavorano le fonti](#come-lavorano-le-fonti).
+
+Appena AnimeClick risponderà, aggiornerò questa pagina, qualunque sia la risposta.
+
+— Alessio (iCosiSenpai)
 
 ---
 
