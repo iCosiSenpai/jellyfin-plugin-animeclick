@@ -77,6 +77,8 @@
         ensureProviderOption(config.AiProvider);
         el('acAiProvider').value = config.AiProvider || '';
         updateProviderHint();
+        reserves = reservesFrom(config);
+        renderReserves();
 
         var token = el('acCommunityGitHubToken');
         token.value = '';
@@ -123,6 +125,7 @@
             config.AiApiKey = '';
             config.OllamaCloudApiKey = '';
         }
+        readReserves(config);
         return config;
     }
 
@@ -189,11 +192,10 @@
 
         var endpoint = el('acAiEndpoint').value.trim();
         if (endpoint && normalizeAiEndpoint(endpoint) == null) return pointAt(el('acAiEndpoint'), AI_ENDPOINT_RULE);
-        if (aiEndpointIsLocal()) return null;
-        if (aiEndpointChanged() && saved && saved.AiApiKey && !el('acClearAiKey').checked && !el('acAiApiKey').value.trim()) {
+        if (!aiEndpointIsLocal() && aiEndpointChanged() && saved && saved.AiApiKey && !el('acClearAiKey').checked && !el('acAiApiKey').value.trim()) {
             return pointAt(el('acAiApiKey'), 'Dopo aver cambiato servizio, inserisci la nuova chiave oppure seleziona «Rimuovi la chiave salvata».');
         }
-        return null;
+        return validateReserves();
     }
 
     /* ===== saving ===== */
@@ -218,16 +220,16 @@
      */
     function commit(edited) {
         var original = Object.assign({}, saved);
-        var changed = Object.keys(edited).filter(function (key) { return edited[key] !== original[key]; });
+        var changed = Object.keys(edited).filter(function (key) { return !same(edited[key], original[key]); });
         saving = true;
         var main = page.querySelector('.ac-main');
         if (main) main.inert = true;
         if (el('acBtnDiscard')) el('acBtnDiscard').disabled = true;
         return api.getConfig().then(function (current) {
-            var conflict = changed.some(function (key) { return current[key] !== original[key] && current[key] !== edited[key]; });
+            var conflict = changed.some(function (key) { return !same(current[key], original[key]) && !same(current[key], edited[key]); });
             var aiChanged = changed.some(function (key) { return key.indexOf('Ai') === 0; });
             if (aiChanged) {
-                conflict = conflict || ['AiEndpoint', 'AiProvider', 'AiApiKey'].some(function (key) { return current[key] !== original[key]; });
+                conflict = conflict || ['AiEndpoint', 'AiProvider', 'AiApiKey', 'AiFallbackProfiles'].some(function (key) { return !same(current[key], original[key]); });
             }
             if (conflict) throw new Error('Le stesse impostazioni sono cambiate in un’altra sessione. Ricarica la pagina prima di salvare.');
             changed.forEach(function (key) { current[key] = edited[key]; });
@@ -237,6 +239,7 @@
         }).then(function (config) {
             saving = false;
             loadForm(config);
+            loadAiStatus();
             return config;
         }).finally(function () {
             saving = false;
@@ -284,7 +287,8 @@
     function sourceState(config) {
         config = config || saved || {};
         var fanart = !!(config.FanartPersonalApiKey || config.FanartProjectApiKey);
-        var ai = !!(config.EnableAiTranslation && config.AiModel && (config.AiEndpoint || config.AiProvider));
+        var ai = !!(config.EnableAiTranslation && ((config.AiModel && (config.AiEndpoint || config.AiProvider))
+            || list(config.AiFallbackProfiles).some(function (profile) { return val(profile, 'enabled') !== false && val(profile, 'model') && val(profile, 'endpoint'); })));
         return {
             tmdb: !!config.TmdbApiKey,
             aniList: !!config.EnableAniListMetadata,
@@ -295,13 +299,15 @@
     }
 
     function formSourceState() {
+        syncReserves();
         return {
             tmdb: !!el('acTmdbApiKey').value.trim(),
             fanart: !!(el('acFanartPersonalApiKey').value.trim() || el('acFanartProjectApiKey').value.trim()),
             tvdb: el('acEnableTvdbSynopsis').checked && !!el('acTvdbApiKey').value.trim(),
-            ai: el('acEnableAiTranslation').checked && !!el('acAiModel').value.trim()
+            ai: el('acEnableAiTranslation').checked && ((!!el('acAiModel').value.trim()
                 && (!!el('acAiApiKey').value.trim() || aiEndpointIsLocal()
-                    || (!el('acClearAiKey').checked && !aiEndpointChanged() && !!(saved && saved.AiApiKey)))
+                    || (!el('acClearAiKey').checked && !aiEndpointChanged() && !!(saved && saved.AiApiKey))))
+                || reserves.some(function (reserve) { return reserve.enabled && reserve.model && reserve.endpoint; }))
         };
     }
 
@@ -344,7 +350,10 @@
         if (!animeClickBlocked()) { clear(host); return; }
         var since = AC.util.relTime(val(animeClickStatus, 'blockedSinceUtc'));
         replace(host, ui.callout('AnimeClick sta bloccando le richieste' + (since ? ' (rilevato ' + since + ')' : ''),
-            describeAnimeClickStatus(animeClickStatus) + ' Il plugin non aggira la verifica: per farlo tornare a leggere le schede, AnimeClick dovrebbe consentire il suo User-Agent.',
+            describeAnimeClickStatus(animeClickStatus) + ' Il plugin non aggira la verifica: per farlo tornare a leggere le schede, AnimeClick dovrebbe consentire il suo User-Agent. '
+            + (saved && sourceState(saved).ai
+                ? 'Nel frattempo lavora senza AnimeClick: prende i dati da TMDB, TheTVDB e AniList e traduce in italiano con l’AI quello che è solo in inglese.'
+                : 'Nel frattempo, con un servizio in Fonti → Traduzione AI, il plugin traduce in italiano i dati di TMDB, TheTVDB e AniList che sono solo in inglese.'),
             'warn', 'alert'));
     }
 
@@ -409,6 +418,8 @@
             ensureProviderOption(chosen);
             selectNode.value = chosen;
             updateProviderHint();
+            syncReserves();
+            renderReserves();
         }).catch(function () {
             // Without the list the saved profile keeps working; only the menu is incomplete.
         });
@@ -440,6 +451,251 @@
         el('acAiApiKey').placeholder = val(provider, 'requiresApiKey')
             ? (saved && saved.AiApiKey && !aiEndpointChanged() ? 'Chiave salvata: lascia vuoto per mantenerla' : 'Inserisci la chiave del servizio')
             : 'Non serve per un servizio nella tua rete';
+    }
+
+    /* ===== AI reserves ===== */
+
+    var MAX_RESERVES = 3;
+    var reserves = [];
+
+    function reservesFrom(config) {
+        return list(config && config.AiFallbackProfiles).map(function (profile) {
+            return {
+                id: val(profile, 'id') || '', provider: val(profile, 'provider') || '', endpoint: val(profile, 'endpoint') || '',
+                model: val(profile, 'model') || '', enabled: val(profile, 'enabled') !== false, key: '', clear: false, open: false
+            };
+        });
+    }
+
+    function savedReserve(id) {
+        return id ? list(saved && saved.AiFallbackProfiles).find(function (profile) { return val(profile, 'id') === id; }) || null : null;
+    }
+
+    function reserveNode(index, name) {
+        return el('acAiReserve' + (index + 1) + name);
+    }
+
+    /** Reads what is typed in the reserves back into their state, before they are redrawn or saved. */
+    function syncReserves() {
+        reserves.forEach(function (reserve, index) {
+            if (!reserveNode(index, 'Provider')) return;
+            reserve.provider = reserveNode(index, 'Provider').value;
+            reserve.endpoint = reserveNode(index, 'Endpoint').value.trim();
+            reserve.model = reserveNode(index, 'Model').value.trim();
+            reserve.key = reserveNode(index, 'ApiKey').value.trim();
+            reserve.clear = reserveNode(index, 'ClearKey').checked;
+            reserve.enabled = reserveNode(index, 'Enabled').checked;
+            reserve.open = reserveNode(index, 'Enabled').closest('details').open;
+        });
+    }
+
+    function reserveEndpointChanged(reserve) {
+        var stored = savedReserve(reserve.id);
+        var current = normalizeAiEndpoint(reserve.endpoint);
+        var before = normalizeAiEndpoint(stored && val(stored, 'endpoint'));
+        return current == null || before == null || current !== before;
+    }
+
+    function reserveIsLocal(reserve) {
+        try { return new URL(reserve.endpoint).protocol === 'http:'; } catch (error) { return false; }
+    }
+
+    function reserveProviderOptions(chosen) {
+        var options = [h('option', { value: '', text: 'Scegli un servizio…' })].concat(aiProviders.map(function (provider) {
+            return h('option', { value: val(provider, 'id'), text: val(provider, 'displayName') });
+        }));
+        if (chosen && !aiProviders.some(function (provider) { return val(provider, 'id') === chosen; })) {
+            options.push(h('option', { value: chosen, text: chosen + ' (profilo salvato)' }));
+        }
+        return options;
+    }
+
+    function reserveSummary(index, reserve) {
+        var provider = aiProviders.find(function (item) { return val(item, 'id') === reserve.provider; });
+        return ['Riserva ' + (index + 1), provider ? val(provider, 'displayName') : (reserve.provider || 'da scegliere'), reserve.model || null]
+            .filter(Boolean).join(' · ') + (reserve.enabled ? '' : ' (spenta)');
+    }
+
+    function renderReserves() {
+        var host = el('acAiReserves');
+        if (!host) return;
+        replace(host, reserves.map(function (reserve, index) {
+            var prefix = 'acAiReserve' + (index + 1);
+            var stored = savedReserve(reserve.id);
+            var keyField = ui.field(prefix + 'ApiKey', 'Chiave del servizio', { secret: true, spellcheck: false, hint: 'Se una chiave è già salvata, lascia vuoto per mantenerla. Un servizio nella tua rete non ne ha bisogno.' });
+            var models = ui.button('Elenca modelli', { id: prefix + 'Models', icon: 'search', small: true });
+            var enabled = ui.switchRow(prefix + 'Enabled', 'Usa questa riserva', 'Spenta resta salvata ma non viene provata.');
+            var which = ': riserva ' + (index + 1);
+            var up = ui.button('Sposta su', { small: true, variant: 'ghost', ariaLabel: 'Sposta su' + which, disabled: index === 0, onClick: function () { moveReserve(index, -1); } });
+            var down = ui.button('Sposta giù', { small: true, variant: 'ghost', ariaLabel: 'Sposta giù' + which, disabled: index === reserves.length - 1, onClick: function () { moveReserve(index, 1); } });
+            var remove = ui.button('Rimuovi', { small: true, variant: 'ghost', icon: 'trash', ariaLabel: 'Rimuovi' + which, onClick: function () { removeReserve(index); } });
+            var panel = ui.details(reserveSummary(index, reserve), [h('div', { class: 'ac-stack-s' },
+                h('div', { class: 'ac-cols-2' },
+                    h('div', { class: 'ac-stack-s' }, ui.select(prefix + 'Provider', 'Servizio di traduzione', []), h('p', { id: prefix + 'ProviderNote', class: 'ac-hint' })),
+                    h('div', { class: 'ac-stack-s' }, keyField, ui.check(prefix + 'ClearKey', 'Rimuovi la chiave salvata', 'Viene rimossa quando salvi.'))),
+                ui.field(prefix + 'Model', 'Modello', { spellcheck: false, list: prefix + 'ModelList', placeholder: 'Scegli un modello…', hint: 'Premi «Elenca modelli» e scegli un nome dall’elenco.', action: models }),
+                h('datalist', { id: prefix + 'ModelList' }),
+                ui.field(prefix + 'Endpoint', 'Indirizzo del servizio', { type: 'url', placeholder: 'https://…', spellcheck: false, hint: 'Si compila da solo quando scegli il servizio. HTTPS per i servizi online, HTTP solo nella tua rete.' }),
+                ui.switches([enabled]),
+                h('div', { class: 'ac-row' }, up, down, remove, ui.liveStatus(prefix + 'Result')))], reserve.open);
+            var select = panel.querySelector('#' + prefix + 'Provider');
+            replace(select, reserveProviderOptions(reserve.provider));
+            select.value = reserve.provider;
+            panel.querySelector('#' + prefix + 'Model').value = reserve.model;
+            panel.querySelector('#' + prefix + 'Endpoint').value = reserve.endpoint;
+            var key = panel.querySelector('#' + prefix + 'ApiKey');
+            key.value = reserve.key;
+            key.placeholder = stored && val(stored, 'apiKey') ? 'Chiave salvata: lascia vuoto per mantenerla' : 'Inserisci la chiave del servizio';
+            panel.querySelector('#' + prefix + 'ClearKey').checked = reserve.clear;
+            panel.querySelector('#' + prefix + 'Enabled').checked = reserve.enabled;
+            var summaryNode = panel.querySelector('summary');
+            var refreshHead = function () {
+                summaryNode.textContent = reserveSummary(index, {
+                    provider: select.value, model: panel.querySelector('#' + prefix + 'Model').value.trim(),
+                    enabled: panel.querySelector('#' + prefix + 'Enabled').checked
+                });
+                reserveProviderNote(panel.querySelector('#' + prefix + 'ProviderNote'), select.value);
+            };
+            refreshHead();
+            panel.addEventListener('input', refreshHead);
+            panel.addEventListener('change', refreshHead);
+            select.addEventListener('change', function () {
+                // As for the main service: the address follows the service, and a model or key of another vendor means nothing.
+                var provider = aiProviders.find(function (item) { return val(item, 'id') === select.value; });
+                panel.querySelector('#' + prefix + 'ApiKey').value = '';
+                if (provider) {
+                    panel.querySelector('#' + prefix + 'Endpoint').value = val(provider, 'chatEndpoint') || '';
+                    panel.querySelector('#' + prefix + 'Model').value = '';
+                    clear(panel.querySelector('#' + prefix + 'ModelList'));
+                }
+            });
+            models.addEventListener('click', function () { listReserveModels(index, models); });
+            return panel;
+        }));
+        var add = el('acBtnAddAiReserve');
+        if (add) add.disabled = reserves.length >= MAX_RESERVES;
+    }
+
+    /** The chosen service's note and key link, as the main service shows them. */
+    function reserveProviderNote(note, id) {
+        if (!note) return;
+        clear(note);
+        var provider = aiProviders.find(function (item) { return val(item, 'id') === id; });
+        if (!provider) return;
+        note.appendChild(document.createTextNode(val(provider, 'note') || ''));
+        var link = val(provider, 'credentialUrl');
+        if (link && /^https:\/\//i.test(link)) {
+            note.appendChild(document.createTextNode(' '));
+            note.appendChild(h('a', { href: link, target: '_blank', rel: 'noopener noreferrer', text: val(provider, 'requiresApiKey') ? 'Crea la chiave' : 'Documentazione' }));
+        }
+    }
+
+    function moveReserve(index, step) {
+        syncReserves();
+        var target = index + step;
+        if (target < 0 || target >= reserves.length) return;
+        var moved = reserves.splice(index, 1)[0];
+        reserves.splice(target, 0, moved);
+        renderReserves();
+        markDirty();
+        var focus = el('acAiReserve' + (target + 1) + 'Provider');
+        if (focus) focus.focus();
+    }
+
+    function removeReserve(index) {
+        syncReserves();
+        reserves.splice(index, 1);
+        renderReserves();
+        markDirty();
+        var add = el('acBtnAddAiReserve');
+        if (add) add.focus();
+    }
+
+    function onReserveEdit(event) {
+        var target = event && event.target;
+        delete verified.ai;
+        if (target && target.getAttribute && target.getAttribute('aria-invalid')) ui.fieldError(target, '');
+        markDirty();
+    }
+
+    function reservePayload(index) {
+        syncReserves();
+        var reserve = reserves[index];
+        var payload = { profileId: reserve.id || '', provider: reserve.provider, model: reserve.model || '-',
+            timeoutSec: parseInt(el('acEpisodeTranslationTimeoutSec').value, 10) || 90 };
+        if (reserve.endpoint && (reserveEndpointChanged(reserve) || reserve.key)) payload.endpoint = normalizeAiEndpoint(reserve.endpoint) || reserve.endpoint;
+        if (reserve.key) payload.apiKey = reserve.key;
+        return payload;
+    }
+
+    function listReserveModels(index, buttonNode) {
+        var out = reserveNode(index, 'Result');
+        ui.setBusy(buttonNode, true, 'Lettura…');
+        ui.status(out, 'Richiesta dell’elenco dei modelli…');
+        api.request('POST', 'Plugins/AnimeClick/AiModels', reservePayload(index)).then(function (result) {
+            var models = list(val(result, 'models'));
+            replace(reserveNode(index, 'ModelList'), models.map(function (model) { return h('option', { value: model }); }));
+            if (models.length) ui.status(out, models.length + ' modelli disponibili: inizia a scrivere nel campo Modello per filtrarli.', 'ok');
+            else ui.status(out, truncate(val(result, 'errorMessage') || 'Il servizio non ha elencato modelli.', 240), 'bad');
+        }).catch(function (error) {
+            ui.status(out, truncate(error.message, 240), 'bad');
+        }).finally(function () { ui.setBusy(buttonNode, false); });
+    }
+
+    /** The reserves as the configuration stores them; the saved list itself when nothing changed. */
+    function readReserves(config) {
+        syncReserves();
+        var profiles = reserves.map(function (reserve) {
+            var stored = savedReserve(reserve.id);
+            var endpoint = reserve.endpoint ? normalizeAiEndpoint(reserve.endpoint) : '';
+            if (endpoint == null) throw new Error(AI_ENDPOINT_RULE);
+            var key = reserve.key;
+            if (!key && !reserve.clear && stored && !reserveIsLocal(reserve) && !reserveEndpointChanged(reserve)) key = val(stored, 'apiKey') || '';
+            return { Id: reserve.id, Provider: reserve.provider, Endpoint: endpoint, Model: reserve.model, ApiKey: key, Enabled: reserve.enabled };
+        });
+        config.AiFallbackProfiles = same(profiles, list(saved && saved.AiFallbackProfiles)) ? saved.AiFallbackProfiles : profiles;
+    }
+
+    /** The first problem in the reserves, already shown next to its field; null when there is none. */
+    function validateReserves() {
+        syncReserves();
+        for (var index = 0; index < reserves.length; index++) {
+            var reserve = reserves[index];
+            ui.fieldError(reserveNode(index, 'Endpoint'), '');
+            ui.fieldError(reserveNode(index, 'ApiKey'), '');
+            if (reserve.endpoint && normalizeAiEndpoint(reserve.endpoint) == null) return pointAt(reserveNode(index, 'Endpoint'), AI_ENDPOINT_RULE);
+            var stored = savedReserve(reserve.id);
+            if (!reserveIsLocal(reserve) && reserveEndpointChanged(reserve) && stored && val(stored, 'apiKey') && !reserve.clear && !reserve.key) {
+                return pointAt(reserveNode(index, 'ApiKey'), 'Dopo aver cambiato servizio, inserisci la nuova chiave oppure seleziona «Rimuovi la chiave salvata».');
+            }
+        }
+        return null;
+    }
+
+    /** Equality for what the configuration holds: values by value, lists and objects by content. */
+    function same(left, right) {
+        if (left === right) return true;
+        if (left && right && typeof left === 'object' && typeof right === 'object') return JSON.stringify(left) === JSON.stringify(right);
+        return false;
+    }
+
+    function loadAiStatus() {
+        var out = el('acAiChainStatus');
+        if (!out) return Promise.resolve();
+        return api.request('GET', 'Plugins/AnimeClick/AiStatus').then(function (rows) {
+            rows = list(rows);
+            if (!rows.length) { ui.status(out, 'Nessun servizio AI pronto: scegli servizio, modello e, se serve, la chiave.'); return; }
+            var paused = 0;
+            var parts = rows.map(function (row, index) {
+                var label = (val(row, 'service') || 'AI') + ' · ' + (val(row, 'model') || '') + (val(row, 'slot') === 'main' ? ' (principale)' : '');
+                if (!val(row, 'paused')) return label;
+                paused++;
+                var retry = val(row, 'retryAtUtc');
+                var at = retry ? new Date(retry) : null;
+                return label + ' — in pausa' + (at && !isNaN(at) ? ' fino alle ' + at.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : '');
+            });
+            ui.status(out, 'Ordine di traduzione: ' + parts.join(' → ') + '.', paused === rows.length ? 'bad' : paused ? null : 'ok');
+        }).catch(function () { ui.status(out, ''); });
     }
 
     function providerPayload(source) {
@@ -637,7 +893,7 @@
 
         var anilist = sourceCard({ id: 'anilist', name: 'AniList', icon: 'users', role: 'Senza chiave: cast con personaggi e doppiatori, studio, date, voto, trailer, copertina e banner; e l’anno di ogni stagione per collegare i sequel.' });
         anilist.body.appendChild(ui.switches([ui.switchRow('acEnableAniListMetadata', 'Usa AniList', 'Completa solo i campi che AnimeClick lascia vuoti, prima di TMDB.', { key: 'EnableAniListMetadata' })]));
-        anilist.body.appendChild(ui.hint('Non scrive testi: AniList è solo in inglese, quindi titoli e trame restano ad AnimeClick, TMDB e TheTVDB. Un ID AniList viene usato solo se tipo e anno coincidono con l’opera. Dati forniti da AniList.'));
+        anilist.body.appendChild(ui.hint('I suoi testi sono in inglese: i generi arrivano con nomi italiani fissi, trama e tag solo tradotti dall’AI e solo dopo AnimeClick, TheTVDB e TMDB. Un ID AniList viene usato solo se tipo e anno coincidono con l’opera. Dati forniti da AniList.'));
 
         var ai = sourceCard({ id: 'ai', name: 'Traduzione AI', icon: 'translate', role: 'Ultima risorsa: traduce in italiano titoli e trame disponibili solo in inglese.' });
         ai.card.classList.add('ac-source-wide');
@@ -655,6 +911,25 @@
         }));
         ai.body.appendChild(h('datalist', { id: 'acAiModelList' }));
         ai.body.appendChild(h('div', { class: 'ac-row' }, testButton('ai', 'Verifica AI'), ui.liveStatus('acTestResult_ai')));
+        var addReserve = ui.button('Aggiungi un’AI di riserva', { id: 'acBtnAddAiReserve', small: true, variant: 'ghost', icon: 'layers' });
+        var reservesHost = h('div', { id: 'acAiReserves', class: 'ac-stack-s' });
+        ai.body.appendChild(h('section', { class: 'ac-stack-s', 'aria-labelledby': 'acAiReservesTitle' },
+            h('h3', { class: 'ac-h3', id: 'acAiReservesTitle', text: 'AI di riserva' }),
+            ui.hint('Se il servizio principale rifiuta la chiave, esaurisce la quota o non risponde, il plugin prova queste, nell’ordine. Una traduzione fatta da una riserva vale anche quando il principale torna.'),
+            h('p', { id: 'acAiChainStatus', class: 'ac-status', role: 'status', 'aria-live': 'polite' }),
+            reservesHost,
+            h('div', { class: 'ac-row' }, addReserve)));
+        reservesHost.addEventListener('input', onReserveEdit);
+        reservesHost.addEventListener('change', onReserveEdit);
+        addReserve.addEventListener('click', function () {
+            syncReserves();
+            if (reserves.length >= MAX_RESERVES) return;
+            reserves.push({ id: '', provider: '', endpoint: '', model: '', key: '', clear: false, enabled: true, open: true });
+            renderReserves();
+            markDirty();
+            var focus = el('acAiReserve' + reserves.length + 'Provider');
+            if (focus) focus.focus();
+        });
         ai.body.appendChild(ui.details('Indirizzo del servizio e tempi di attesa', [
             ui.field('acAiEndpoint', 'Indirizzo del servizio', { type: 'url', placeholder: 'https://…', spellcheck: false, hint: 'Si compila da solo quando scegli il servizio. HTTPS per i servizi online, HTTP solo nella tua rete.' }),
             h('div', { class: 'ac-cols-2' },
@@ -1663,7 +1938,7 @@
         buildCommunity: buildCommunity,
         buildSaveBar: buildSaveBar,
         wire: wire,
-        load: function (config) { loaded = true; loadForm(config); loadAiProviders(); loadAnimeClickStatus(); },
+        load: function (config) { loaded = true; loadForm(config); loadAiProviders(); loadAnimeClickStatus(); loadAiStatus(); },
         unload: function () { loaded = false; saved = null; dirty = false; verified = {}; animeClickStatus = null; cacheStats.at = 0; },
         savePatch: savePatch,
         saved: function () { return saved; },

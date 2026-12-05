@@ -536,12 +536,12 @@
      * it alone, and one with news raises the edition and rewrites title and lines together.
      */
     var NEWS = {
-        edition: 2,
-        title: 'AnimeClick 1.8: cosa c’è di nuovo',
+        edition: 3,
+        title: 'AnimeClick 1.9: cosa c’è di nuovo',
         lines: [
-            'AnimeClick ora può rifiutare le richieste automatiche con una verifica di Cloudflare: il plugin lo riconosce, sospende le richieste e riprova da solo. Lo stato è in Fonti.',
-            'Durante il blocco restano valide le schede già lette, anche se scadute, e le altre fonti completano ciò che manca: titoli e trame italiane non vengono sostituiti.',
-            'Ricerca più precisa per sequel («Season 2», «3rd Season», «IV») e grafie giapponesi (Shōjo, Shoujo), con meno richieste al sito.'
+            'Finché AnimeClick blocca le richieste, il plugin completa le opere con TMDB, TheTVDB e AniList e traduce in italiano con l’AI quello che è solo in inglese.',
+            'Puoi aggiungere fino a tre AI di riserva in Fonti → Traduzione AI: se una rifiuta la chiave o finisce la quota, subentra la successiva.',
+            'AniList ora porta anche generi in italiano, trama e tag da tradurre; i paesi di produzione compaiono in italiano.'
         ]
     };
 

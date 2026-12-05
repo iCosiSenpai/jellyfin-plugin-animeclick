@@ -82,7 +82,7 @@ Un esempio, da adattare con parole tue:
 
 ### Nel frattempo
 
-Il plugin non si ferma: usa le schede già lette (anche se scadute) e completa ciò che manca con le altre fonti integrate, TMDB, TheTVDB e AniList. Con una chiave TMDB gratuita i titoli e le trame in italiano arrivano comunque per gran parte delle serie. I dettagli sono in [Come lavorano le fonti](#come-lavorano-le-fonti).
+Il plugin non si ferma: usa le schede già lette (anche se scadute) e completa ciò che manca con le altre fonti integrate, TMDB, TheTVDB e AniList. Dalla 1.9 traduce in italiano con l’AI quello che queste fonti hanno solo in inglese, con fino a tre AI di riserva. Con una chiave TMDB gratuita i titoli e le trame in italiano arrivano comunque per gran parte delle serie. I dettagli sono in [Come lavorano le fonti](#come-lavorano-le-fonti).
 
 Appena AnimeClick risponderà, aggiornerò questa pagina, qualunque sia la risposta.
 
@@ -188,7 +188,7 @@ Il plugin unisce il meglio di più servizi **campo per campo**, dando sempre la 
 | **TheTVDB** | Fonte aggiuntiva per titoli e trame degli episodi in italiano o in inglese | Sì ([Chiave API TheTVDB](https://thetvdb.com/dashboard), opzionale) |
 | **Traduzione AI** | Traduzione automatica in italiano delle trame e dei titoli disponibili solo in inglese | Credenziali del servizio scelto (o gratis in locale con Ollama) |
 
-> **Se AnimeClick risponde 403.** Da novembre 2026 AnimeClick può rispondere alle richieste automatiche con una verifica anti-bot di Cloudflare. Il plugin non la aggira: la riconosce, sospende le richieste al sito e riprova da solo (dopo 15 minuti, poi a intervalli crescenti fino a sei ore). Nel frattempo usa le schede già lette, anche se scadute, e le altre fonti configurate completano ciò che manca; **Inizio** e **Fonti** mostrano lo stato, con **Verifica AnimeClick** per controllare subito. Per far tornare il plugin a leggere le schede, AnimeClick dovrebbe consentire il suo User-Agent (`AnimeClick-Jellyfin-Plugin/…`).
+> **Se AnimeClick risponde 403.** Da novembre 2026 AnimeClick può rispondere alle richieste automatiche con una verifica anti-bot di Cloudflare. Il plugin non la aggira: la riconosce, sospende le richieste al sito e riprova da solo (dopo 15 minuti, poi a intervalli crescenti fino a sei ore). Nel frattempo usa le schede già lette, anche se scadute, e le altre fonti configurate completano ciò che manca; **Inizio** e **Fonti** mostrano lo stato, con **Verifica AnimeClick** per controllare subito. Per far tornare il plugin a leggere le schede, AnimeClick dovrebbe consentire il suo User-Agent (`AnimeClick-Jellyfin-Plugin/…`). Dalla 1.9, con un servizio in **Fonti → Traduzione AI** il plugin lavora anche senza AnimeClick: prende trame, generi e tag da TMDB, TheTVDB e AniList e li traduce in italiano, con fino a tre **AI di riserva** provate in ordine se il servizio principale si ferma.
 
 **Ordine di priorità automatico:**
 - **Testi (titoli, trame, generi):** `AnimeClick` → altre fonti in italiano (`TheTVDB` / `TMDB`) → traduzione AI dei testi inglesi (`TMDB` / `TheTVDB`). I nomi propri, gli ID e i numeri non vengono mai alterati.

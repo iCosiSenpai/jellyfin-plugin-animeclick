@@ -17,7 +17,7 @@
     var val = AC.util.val, plural = AC.util.plural, truncate = AC.util.truncate;
     var ui = AC.ui, api = AC.api;
 
-    var SETUP_VERSION = 4;
+    var SETUP_VERSION = 5;
 
     var STEPS = [
         { id: 'welcome', since: 1, label: 'Benvenuto', render: renderWelcome },
@@ -27,6 +27,7 @@
         { id: 'libraries', since: 2, label: 'Librerie', render: renderLibraries },
         { id: 'community', since: 3, label: 'Comunità', render: renderCommunity },
         { id: 'anilist', since: 4, updateOnly: true, label: 'AniList', render: renderAniList },
+        { id: 'ai-chain', since: 5, label: 'Senza AnimeClick', render: renderAiChain },
         { id: 'done', since: 1, always: true, label: 'Fatto', render: renderDone }
     ];
 
@@ -85,6 +86,7 @@
         draft.EnableCommunityMappings = (Number(config.SetupCompletedVersion) || 0) < 3 ? true : !!config.EnableCommunityMappings;
         draft.CommunitySharingMode = ['Ask', 'Always', 'Never'].indexOf(config.CommunitySharingMode) >= 0 ? config.CommunitySharingMode : 'Ask';
         draft.EnableAniListMetadata = (Number(config.SetupCompletedVersion) || 0) < 4 ? true : !!config.EnableAniListMetadata;
+        draft.EnableAiTranslation = config.EnableAiTranslation !== false;
         AC.app.showSetup(true);
         render();
     }
@@ -398,7 +400,7 @@
 
     function aniListSwitch() {
         var row = ui.switchRow('acSetupAniList', 'AniList, senza chiave',
-            'Completa cast con personaggi e doppiatori, studio, date, voto, trailer, copertina e banner, e l’anno delle stagioni per collegare i sequel. Solo i campi vuoti; nessun testo, perché AniList è in inglese.');
+            'Completa cast con personaggi e doppiatori, studio, date, voto, trailer, copertina e banner, e l’anno delle stagioni per collegare i sequel. Solo i campi vuoti; i generi arrivano in italiano, trama e tag solo se tradotti dall’AI.');
         var input = row.querySelector('input');
         input.checked = !!draft.EnableAniListMetadata;
         input.addEventListener('change', function () { draft.EnableAniListMetadata = input.checked; });
@@ -428,6 +430,41 @@
             }
         });
         mascot(side, 'Più dati per i tuoi anime, senza nessuna chiave!');
+    }
+
+    function renderAiChain(main, side) {
+        heading('翻訳', 'Fonti', 'Quando AnimeClick non risponde',
+            'AnimeClick può bloccare le richieste automatiche con una verifica di Cloudflare. Nel frattempo il plugin può prendere i dati dalle altre fonti e tradurre in italiano quello che è solo in inglese. Riguarda solo i campi vuoti: quando AnimeClick torna, i suoi testi hanno di nuovo la precedenza.')
+            .forEach(function (node) { if (node) main.appendChild(node); });
+        main.appendChild(h('div', { class: 'ac-features' },
+            feature('translate', 'Titoli e trame tradotti', 'Da TMDB, TheTVDB e AniList, tradotti con il servizio AI che scegli tu.'),
+            feature('layers', 'AI di riserva', 'Se un servizio rifiuta la chiave o finisce la quota, il plugin prova il successivo, nell’ordine che decidi.'),
+            feature('users', 'Generi in italiano anche senza chiavi', 'I generi di AniList hanno nomi italiani fissi: non serve nessuna AI.')));
+        var translate = ui.switchRow('acSetupAiTranslation', 'Consenti la traduzione dall’inglese',
+            'Vengono inviati solo i testi da tradurre; i servizi online possono avere un costo.');
+        var translateInput = translate.querySelector('input');
+        translateInput.checked = !!draft.EnableAiTranslation;
+        translateInput.addEventListener('change', function () { draft.EnableAiTranslation = translateInput.checked; });
+        main.appendChild(ui.switches([translate]));
+        main.appendChild(aniListSwitch());
+        var state = AC.settings.sourceState(AC.settings.saved() || {});
+        main.appendChild(state.ai
+            ? ui.hint('Il servizio AI è già scelto. Le AI di riserva si aggiungono in Fonti → Traduzione AI.')
+            : ui.callout(null, 'Non hai ancora scelto un servizio AI: lo scegli in Fonti → Traduzione AI, insieme alle eventuali riserve. Senza, il plugin usa solo i testi già in italiano.', 'info'));
+        actions(main, {
+            nextLabel: 'Salva e continua',
+            nextIcon: 'save',
+            beforeNext: function (buttonNode) {
+                ui.setBusy(buttonNode, true, 'Salvataggio…');
+                return AC.settings.savePatch({ EnableAiTranslation: !!draft.EnableAiTranslation, EnableAniListMetadata: !!draft.EnableAniListMetadata })
+                    .then(function () { return true; }).catch(function (error) {
+                        ui.toast('Non riesco a salvare: ' + truncate(error.message, 200), 'error');
+                        ui.setBusy(buttonNode, false);
+                        return false;
+                    });
+            }
+        });
+        mascot(side, 'Anche senza AnimeClick, i tuoi anime parlano italiano!');
     }
 
     var SHARING = [
@@ -491,6 +528,7 @@
             summary(true, 'AnimeClick', 'Pronto, senza chiavi.'),
             summary(state.tmdb, 'TMDB', state.tmdb ? 'Chiave salvata.' : 'Puoi aggiungerla quando vuoi in Fonti.'),
             summary(state.aniList, 'AniList', state.aniList ? 'Completa le opere senza chiave.' : 'Spenta: puoi accenderla in Fonti.'),
+            summary(state.ai, 'Traduzione AI', state.ai ? 'Traduce in italiano quello che è solo in inglese.' : (config.EnableAiTranslation === false ? 'Spenta: puoi accenderla in Fonti.' : 'Scegli un servizio in Fonti → Traduzione AI.')),
             summary(active > 0, 'Librerie', active ? plural(active, 'libreria usa', 'librerie usano') + ' AnimeClick come primo provider.' : 'Attiva AnimeClick nelle librerie anime da Inizio.'),
             summary(!!config.EnableCommunityMappings, 'Comunità', (config.EnableCommunityMappings ? 'Ricevi gli abbinamenti approvati. ' : 'Abbinamenti della comunità spenti. ')
                 + (config.CommunitySharingMode === 'Always' ? 'Le tue correzioni vengono condivise.' : config.CommunitySharingMode === 'Never' ? 'Le tue correzioni restano tue.' : 'Ti chiederò se condividere ogni correzione.'))));

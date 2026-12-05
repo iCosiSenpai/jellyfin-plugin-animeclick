@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.0.0
+
+Modalità senza AnimeClick: finché il sito blocca le richieste, il plugin completa le opere con TMDB, TheTVDB e AniList e traduce in italiano con l'AI. Fino a tre AI di riserva, provate in ordine quando il servizio principale rifiuta la chiave, esaurisce la quota o non risponde, ognuna con la sua pausa e con le traduzioni condivise. AniList porta trama e tag da tradurre e generi con nomi italiani fissi; paesi di produzione in italiano. Nuovo passo del setup «Senza AnimeClick».
+
+- [Note complete](docs/releases/1.9.0.0.md)
+
 ## 1.8.0.0
 
 AnimeClick blocca le richieste automatiche con una verifica anti-bot di Cloudflare (HTTP 403): il plugin la riconosce, sospende le richieste e riprova da solo, usa le schede, gli elenchi episodi e le ricerche già letti anche se scaduti, non segna più le trame come «senza fonte» durante il blocco e mostra lo stato di AnimeClick in Inizio e Fonti con una verifica manuale. Ricerca più precisa per sequel («Season 2», «3rd Season», «IV»), vocali lunghe giapponesi e titoli come «22/7»; niente più data di uscita fittizia al 1° gennaio. Meno richieste ad AnimeClick e meno letture della libreria; cache che si ripulisce da sola. Lo sblocco tocca solo l'elemento scelto: stagioni ed episodi bloccati a mano restano protetti. Correzioni per lo sblocco dei titoli, il cast parziale, TheTVDB, AniList, le traduzioni AI troncate e il dataset della comunità; rimossi endpoint, impostazioni, JavaScript e CSS inutilizzati.

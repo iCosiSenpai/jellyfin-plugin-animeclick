@@ -10,7 +10,7 @@ const results = path.join(__dirname, 'test-results');
 let browser, server, origin;
 
 const defaults = {
-    ConfigurationVersion: 3, SetupCompletedVersion: 4, PreferItalianTitle: true, EnablePlot: true,
+    ConfigurationVersion: 3, SetupCompletedVersion: 5, PreferItalianTitle: true, EnablePlot: true,
     EnableEpisodeTitles: true, EnableEpisodeTitleFallback: true, EnableEpisodeSynopsisTranslation: true,
     EnableAiTranslation: true, MinPosterWidth: 400, MaxSearchResults: 10,
     CacheHours: 48, NegativeCacheHours: 12, RequestDelayMilliseconds: 1000,
@@ -208,6 +208,11 @@ async function mount(options = {}) {
             }
             return route.fulfill({ json: state.config });
         }
+        if (target.endsWith('/AiStatus')) return route.fulfill({ json: options.aiStatus || [{ slot: 'main', service: 'Personalizzato', model: 'saved-model', paused: false }] });
+        if (target.endsWith('/AiModels')) {
+            state.modelRequests = (state.modelRequests || []).concat([request.postDataJSON()]);
+            return route.fulfill({ json: { models: ['reserve-a', 'reserve-b'] } });
+        }
         if (target.endsWith('/AiProviders')) {
             if (options.failProviders) return route.fulfill({ status: 503, body: 'error' });
             return route.fulfill({ json: [{ id: 'custom', displayName: 'Personalizzato', requiresApiKey: false, chatEndpoint: '' }] });
@@ -255,7 +260,7 @@ async function mount(options = {}) {
         if (target.endsWith('/DiagnosticReport')) {
             state.reports++;
             if (options.failReport) return route.fulfill({ status: 500, json: { error: 'Rapporto non disponibile' } });
-            return route.fulfill({ json: { pluginVersion: '1.8.0.0', serverVersion: '12.0.0',
+            return route.fulfill({ json: { pluginVersion: '1.9.0.0', serverVersion: '12.0.0',
                 configuration: { TmdbApiKey: 'impostata', AiApiKey: 'impostata', EnablePlot: true }, libraries: [{ collectionType: 'tvshows', state: 'active' }],
                 cache: { entries: 128, bytes: 3456789 } } });
         }
@@ -409,7 +414,7 @@ test('a fresh installation runs the full setup, saves its choices and enables th
     try {
         await page.locator('#acSetup').waitFor();
         assert.equal(await page.locator('.ac-main').isVisible(), false);
-        assert.deepEqual(await page.locator('.ac-steps li').allInnerTexts(), ['Benvenuto', 'Fonti', 'Preferenze', 'Librerie', 'Comunità', 'Fatto']);
+        assert.deepEqual(await page.locator('.ac-steps li').allInnerTexts(), ['Benvenuto', 'Fonti', 'Preferenze', 'Librerie', 'Comunità', 'Senza AnimeClick', 'Fatto']);
         await shot(page, 'setup-welcome-desktop');
         await page.getByRole('button', { name: 'Iniziamo' }).click();
         assert.equal(await page.locator('#acSetupAniList').isChecked(), true, 'AniList is proposed switched on');
@@ -439,12 +444,14 @@ test('a fresh installation runs the full setup, saves its choices and enables th
         assert.equal(await page.locator('#acSetupSharing_Ask').isChecked(), true);
         await shot(page, 'setup-community-desktop');
         await page.getByRole('button', { name: 'Salva e continua' }).click();
+        await page.locator('#acSetupAiTranslation').waitFor();
+        await page.getByRole('button', { name: 'Salva e continua' }).click();
         await page.locator('#acSetupFinish').waitFor();
         assert.equal(state.config.EnableCommunityMappings, true);
         assert.equal(state.config.CommunitySharingMode, 'Ask');
         await page.locator('#acSetupFinish').click();
         await page.locator('#acSetup').waitFor({ state: 'hidden' });
-        assert.equal(state.config.SetupCompletedVersion, 4);
+        assert.equal(state.config.SetupCompletedVersion, 5);
         assert.equal(state.config.TmdbApiKey, 'new-tmdb-key');
         assert.equal(await page.locator('#acView_home').isVisible(), true);
         assert.deepEqual(state.errors, []);
@@ -455,12 +462,12 @@ test('an update shows only the new steps and skipping keeps every other setting'
     const { page, state } = await mount({ config: { SetupCompletedVersion: 1 } });
     try {
         await page.locator('#acSetup').waitFor();
-        assert.deepEqual(await page.locator('.ac-steps li').allInnerTexts(), ['Novità', 'Librerie', 'Comunità', 'AniList', 'Fatto']);
+        assert.deepEqual(await page.locator('.ac-steps li').allInnerTexts(), ['Novità', 'Librerie', 'Comunità', 'AniList', 'Senza AnimeClick', 'Fatto']);
         const before = { ...state.config };
         await page.locator('#acSetupSkip').click();
         await confirmDialog(page, 'Salta');
         await page.locator('#acSetup').waitFor({ state: 'hidden' });
-        assert.equal(state.config.SetupCompletedVersion, 4);
+        assert.equal(state.config.SetupCompletedVersion, 5);
         assert.deepEqual({ ...state.config, SetupCompletedVersion: 1 }, before);
         assert.deepEqual(state.errors, []);
     } finally { await page.close(); }
@@ -802,7 +809,7 @@ test('updating from 1.3 shows the community and AniList steps and saves both cho
     const { page, state } = await mount({ config: { SetupCompletedVersion: 2, EnableCommunityMappings: false, CommunitySharingMode: 'Ask' } });
     try {
         await page.locator('#acSetup').waitFor();
-        assert.deepEqual(await page.locator('.ac-steps li').allInnerTexts(), ['Comunità', 'AniList', 'Fatto']);
+        assert.deepEqual(await page.locator('.ac-steps li').allInnerTexts(), ['Comunità', 'AniList', 'Senza AnimeClick', 'Fatto']);
         assert.equal(await page.locator('#acSetupCommunityMappings').isChecked(), true);
         await page.locator('label[for="acSetupSharing_Never"]').click();
         await page.locator('#acSetupCommunityMappings').uncheck();
@@ -813,11 +820,13 @@ test('updating from 1.3 shows the community and AniList steps and saves both cho
         assert.equal(state.config.EnableCommunityMappings, false);
         assert.equal(state.config.SetupCompletedVersion, 2, 'the setup is recorded only at the end');
         await page.getByRole('button', { name: 'Salva e continua' }).click();
+        await page.locator('#acSetupAiTranslation').waitFor();
+        await page.getByRole('button', { name: 'Salva e continua' }).click();
         await page.locator('#acSetupFinish').waitFor();
         assert.equal(state.config.EnableAniListMetadata, true);
         await page.locator('#acSetupFinish').click();
         await page.locator('#acSetup').waitFor({ state: 'hidden' });
-        assert.equal(state.config.SetupCompletedVersion, 4);
+        assert.equal(state.config.SetupCompletedVersion, 5);
         assert.deepEqual(state.errors, []);
     } finally { await page.close(); }
 });
@@ -826,16 +835,19 @@ test('updating from 1.4 shows only the AniList step and respects a switched-off 
     const { page, state } = await mount({ config: { SetupCompletedVersion: 3, EnableAniListMetadata: false } });
     try {
         await page.locator('#acSetup').waitFor();
-        assert.deepEqual(await page.locator('.ac-steps li').allInnerTexts(), ['AniList', 'Fatto']);
+        assert.deepEqual(await page.locator('.ac-steps li').allInnerTexts(), ['AniList', 'Senza AnimeClick', 'Fatto']);
         assert.equal(await page.locator('#acSetupAniList').isChecked(), true, 'proposed on the first time it is shown');
         await shot(page, 'setup-anilist-desktop');
         await page.locator('#acSetupAniList').uncheck();
+        await page.getByRole('button', { name: 'Salva e continua' }).click();
+        await page.locator('#acSetupAiTranslation').waitFor();
+        assert.equal(await page.locator('#acSetupAniList').isChecked(), false, 'the choice just made is kept');
         await page.getByRole('button', { name: 'Salva e continua' }).click();
         await page.locator('#acSetupFinish').waitFor();
         assert.equal(state.config.EnableAniListMetadata, false);
         await page.locator('#acSetupFinish').click();
         await page.locator('#acSetup').waitFor({ state: 'hidden' });
-        assert.equal(state.config.SetupCompletedVersion, 4);
+        assert.equal(state.config.SetupCompletedVersion, 5);
         await select(page, 'Fonti');
         assert.equal(await page.locator('#acEnableAniListMetadata').isChecked(), false);
         assert.match(await page.locator('#acSourceState_anilist').innerText(), /Spenta/);
@@ -848,7 +860,7 @@ test('updating from 1.4 shows only the AniList step and respects a switched-off 
 });
 
 test('the last setup step saves once: the button pressed is busy and the other one waits', async () => {
-    const { page, state } = await mount({ config: { SetupCompletedVersion: 3 }, saveDelay: 800 });
+    const { page, state } = await mount({ config: { SetupCompletedVersion: 4 }, saveDelay: 800 });
     try {
         await page.locator('#acSetup').waitFor();
         await page.getByRole('button', { name: 'Salva e continua' }).click();
@@ -859,7 +871,7 @@ test('the last setup step saves once: the button pressed is busy and the other o
         assert.equal(await page.locator('#acSetupFinish').isDisabled(), true, 'the other way out cannot save a second time');
         await page.locator('#acSetup').waitFor({ state: 'hidden' });
         assert.equal(state.writes.length, writes + 1);
-        assert.equal(state.config.SetupCompletedVersion, 4);
+        assert.equal(state.config.SetupCompletedVersion, 5);
         assert.equal(await page.locator('#acView_library').isVisible(), true);
         assert.deepEqual(state.errors, []);
     } finally { await page.close(); }
@@ -1262,6 +1274,7 @@ test('a blocked AnimeClick is shown on Inizio and in Fonti, and a manual check c
         const notice = page.locator('#acAnimeClickNotice');
         await notice.getByText('AnimeClick sta bloccando le richieste').waitFor();
         assert.match(await notice.innerText(), /Prossimo tentativo automatico alle \d{2}:\d{2}/);
+        assert.match(await notice.innerText(), /lavora senza AnimeClick/, 'with an AI configured the notice says what happens meanwhile');
         assert.equal(await page.locator('#acSourceChain .ac-chain-step').first().locator('.ac-led').getAttribute('class'), 'ac-led is-warn');
 
         await page.locator('#acTest_animeclick').click();
@@ -1272,6 +1285,100 @@ test('a blocked AnimeClick is shown on Inizio and in Fonti, and a manual check c
 
         await select(page, 'Inizio');
         await page.locator('#acHomeSources .ac-source-pill').first().getByText('Attiva, senza chiavi').waitFor();
+        assert.deepEqual(state.errors, []);
+    } finally { await page.close(); }
+});
+
+test('updating from 1.8 shows only the no-AnimeClick step and saves its two choices', async () => {
+    const { page, state } = await mount({ config: { SetupCompletedVersion: 4, EnableAiTranslation: true, EnableAniListMetadata: false } });
+    try {
+        await page.locator('#acSetup').waitFor();
+        assert.deepEqual(await page.locator('.ac-steps li').allInnerTexts(), ['Senza AnimeClick', 'Fatto']);
+        assert.equal(await page.locator('#acSetupAiTranslation').isChecked(), true);
+        assert.equal(await page.locator('#acSetupAniList').isChecked(), false, 'a choice made before is kept');
+        await page.getByText('Il servizio AI è già scelto').waitFor();
+        await shot(page, 'setup-ai-chain-desktop');
+        await page.locator('#acSetupAniList').check();
+        await page.locator('#acSetupAiTranslation').uncheck();
+        await page.getByRole('button', { name: 'Salva e continua' }).click();
+        await page.locator('#acSetupFinish').waitFor();
+        assert.equal(state.config.EnableAniListMetadata, true);
+        assert.equal(state.config.EnableAiTranslation, false);
+        assert.equal(state.config.SetupCompletedVersion, 4, 'the setup is recorded only at the end');
+        await page.locator('.ac-list-item', { hasText: 'Traduzione AI' }).getByText('Spenta: puoi accenderla in Fonti.').waitFor();
+        await page.locator('#acSetupFinish').click();
+        await page.locator('#acSetup').waitFor({ state: 'hidden' });
+        assert.equal(state.config.SetupCompletedVersion, 5);
+        assert.deepEqual(state.errors, []);
+    } finally { await page.close(); }
+});
+
+test('AI reserves can be added, ordered and removed, and list their models with their own id', async () => {
+    const { page, state } = await mount({ aiStatus: [
+        { slot: 'main', service: 'Personalizzato', model: 'saved-model', paused: true, retryAtUtc: '2026-12-06T15:30:00Z' },
+        { slot: 'r1', service: 'Personalizzato', model: 'reserve-model', paused: false }] });
+    try {
+        await select(page, 'Fonti');
+        await page.locator('#acAiChainStatus', { hasText: 'Ordine di traduzione' }).waitFor();
+        assert.match(await page.locator('#acAiChainStatus').innerText(), /saved-model \(principale\) — in pausa fino alle \d{2}:\d{2} → Personalizzato · reserve-model/);
+
+        await page.locator('#acBtnAddAiReserve').click();
+        assert.equal(await page.locator('#acAiReserve1Provider').evaluate(node => node === document.activeElement), true, 'focus moves to the new reserve');
+        await page.locator('#acAiReserve1Provider').selectOption('custom');
+        await page.locator('#acAiReserve1Endpoint').fill('https://reserve.example/v1/chat/completions');
+        await page.locator('#acAiReserve1Model').fill('first');
+        await page.locator('#acBtnAddAiReserve').click();
+        await page.locator('#acAiReserve2Endpoint').fill('http://192.168.1.20:11434/api/chat');
+        await page.locator('#acAiReserve2Model').fill('second');
+        await page.locator('#acAiReserve2ApiKey').fill('typed-key');
+        await page.locator('#acAiReserves details').nth(1).getByRole('button', { name: 'Sposta su' }).click();
+        assert.equal(await page.locator('#acAiReserve1Model').inputValue(), 'second');
+        assert.equal(await page.locator('#acAiReserve2Model').inputValue(), 'first');
+        await shot(page, 'sources-ai-reserves-desktop');
+        await saveAndWait(page);
+        const profiles = state.config.AiFallbackProfiles;
+        assert.deepEqual(profiles.map(p => [p.Model, p.Endpoint, p.Enabled]), [
+            ['second', 'http://192.168.1.20:11434/api/chat', true],
+            ['first', 'https://reserve.example/v1/chat/completions', true]]);
+        assert.equal(profiles[0].ApiKey, 'typed-key', 'what is typed is saved; the server drops it over plain HTTP');
+        assert.equal(state.config.AiApiKey, 'test-secret', 'the main key is untouched');
+
+        await page.locator('#acAiReserves summary').first().click();
+        await page.locator('#acAiReserves details').nth(0).getByRole('button', { name: 'Rimuovi' }).click();
+        assert.equal(await page.locator('#acAiReserves details').count(), 1);
+        assert.equal(await page.locator('#acBtnAddAiReserve').evaluate(node => node === document.activeElement), true, 'focus goes back to «Aggiungi»');
+        await saveAndWait(page);
+        assert.deepEqual(state.config.AiFallbackProfiles.map(p => p.Model), ['first']);
+        assert.deepEqual(state.errors, []);
+    } finally { await page.close(); }
+});
+
+test('a saved reserve key stays with its reserve and never follows another address', async () => {
+    const reserve = { Id: 'r1', Provider: 'custom', Endpoint: 'https://reserve.example/v1/chat/completions', Model: 'm', ApiKey: 'reserve-secret', Enabled: true };
+    const { page, state } = await mount({ config: { AiFallbackProfiles: [reserve] } });
+    try {
+        await select(page, 'Fonti');
+        await page.locator('#acAiReserves summary', { hasText: 'Riserva 1 · Personalizzato · m' }).click();
+        assert.equal(await page.locator('#acAiReserve1ApiKey').inputValue(), '', 'a saved key is never shown');
+        assert.match(await page.locator('#acAiReserve1ApiKey').getAttribute('placeholder'), /Chiave salvata/);
+
+        await page.locator('#acAiReserve1Models').click();
+        await page.locator('#acAiReserve1Result', { hasText: '2 modelli disponibili' }).waitFor();
+        assert.deepEqual(state.modelRequests.at(-1), { profileId: 'r1', provider: 'custom', model: 'm', timeoutSec: 90 });
+
+        await page.locator('#acAiReserve1Model').fill('m2');
+        await saveAndWait(page);
+        assert.equal(state.config.AiFallbackProfiles[0].ApiKey, 'reserve-secret');
+        assert.equal(state.config.AiFallbackProfiles[0].Model, 'm2');
+
+        await page.locator('#acAiReserves summary').click();
+        await page.locator('#acAiReserve1Endpoint').fill('https://other.example/v1/chat/completions');
+        await page.locator('#acBtnSave').click();
+        await page.locator('#acAiReserve1ApiKeyError', { hasText: 'inserisci la nuova chiave' }).waitFor();
+        await page.locator('#acAiReserve1ClearKey').check();
+        await saveAndWait(page);
+        assert.equal(state.config.AiFallbackProfiles[0].ApiKey, '');
+        assert.equal(state.config.AiFallbackProfiles[0].Endpoint, 'https://other.example/v1/chat/completions');
         assert.deepEqual(state.errors, []);
     } finally { await page.close(); }
 });
