@@ -1071,4 +1071,3 @@ public sealed class AnimeClickAiTargetStatus
 
     public DateTime? LastOutcomeUtc { get; set; }
 }
-
