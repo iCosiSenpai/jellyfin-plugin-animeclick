@@ -77,7 +77,8 @@ class Checks(unittest.TestCase):
             "https://api.themoviedb.org/3/tv/67676/season/3": (200, json.dumps({"episodes": [{}, {}]})),
             "https://api.themoviedb.org/3/tv/67676": (200, json.dumps({"name": "The Disastrous Life of Saiki K.", "first_air_date": "2016-07-04"})),
         })
-        review, text = cr.run_check(*issue(SAIKI["mapping"]), EMPTY, get, tmdb_key="k")
+        mapping = dict(SAIKI["mapping"], series={"Tmdb": "67676"})
+        review, text = cr.run_check(*issue(mapping), EMPTY, get, tmdb_key="k")
         self.assertEqual("ok", review.verdict)
         self.assertIn("`approvato`", text)
         self.assertIn("stagione 3 con 2 episodi", text)
@@ -110,6 +111,30 @@ class Checks(unittest.TestCase):
         review, text = cr.run_check(*issue(movie), EMPTY, web({}))
         self.assertEqual("doubt", review.verdict)
         self.assertIn("manca la chiave TMDB", text)
+
+    def test_issue_18_does_not_pass_when_both_provider_ids_are_unchecked(self):
+        # The real proposal and fingerprint from GitHub issue #18.
+        mapping = {"animeClickId": "2614", "kind": "Series",
+                   "providerIds": {"Tmdb": "96420", "Tvdb": "424499"}}
+        card = '<h1 itemprop="name">Pokémon</h1><dl><dt>Categoria</dt><dd>Serie TV</dd><dt>Anno</dt><dd>1997</dd></dl>'
+        review, text = cr.run_check(*issue(mapping, "46a149311c2d9d122ec4"), EMPTY,
+                                    web({cr.ANIMECLICK: (200, card)}))
+        self.assertEqual("doubt", review.verdict)
+        self.assertEqual(["TMDB", "TheTVDB"], [name for state, name, _ in review.rows if state == "warn"])
+        self.assertIn("Da verificare", text)
+        self.assertNotIn("Controlli superati", text)
+
+    def test_a_valid_tmdb_match_does_not_cover_an_unchecked_tvdb_season_id(self):
+        mapping = dict(SAIKI["mapping"], series={"Tmdb": "67676", "Tvdb": "313435"})
+        get = web({
+            cr.ANIMECLICK: (200, SEASON_CARD),
+            "https://api.themoviedb.org/3/tv/67676/season/3": (200, json.dumps({"episodes": [{}, {}]})),
+            "https://api.themoviedb.org/3/tv/67676": (200, json.dumps({"name": "Saiki"})),
+        })
+        review, text = cr.run_check(*issue(mapping), EMPTY, get, tmdb_key="k")
+        self.assertEqual("doubt", review.verdict)
+        self.assertIn(("ok", "TMDB"), [(state, name) for state, name, _ in review.rows])
+        self.assertIn("ID 313435 da verificare", text)
 
     def test_conflicts_and_duplicates_are_recognised(self):
         approved = {"schemaVersion": 2, "mappings": [SAIKI["mapping"]]}

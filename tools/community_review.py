@@ -133,7 +133,7 @@ def check_tmdb(review, mapping, card, get, key):
     if "Tmdb" not in ids:
         return
     if not key:
-        review.add("info", "TMDB", "Non controllato: manca la chiave TMDB tra i segreti del repository.")
+        review.add("warn", "TMDB", "Non controllato: manca la chiave TMDB tra i segreti del repository.")
         return
     kind = "movie" if mapping["kind"] == "Movie" else "tv"
     auth = {"Authorization": f"Bearer {key}"} if len(key) > 40 else {}
@@ -165,6 +165,13 @@ def check_tmdb(review, mapping, card, get, key):
         review.add("warn", "TMDB", detail + f": anno diverso dalla scheda AnimeClick ({card['year']}).")
     else:
         review.add("ok", "TMDB", detail)
+
+
+def flag_unchecked_tvdb(review, mapping):
+    ids = mapping.get("providerIds") or mapping.get("series") or {}
+    if "Tvdb" in ids:
+        review.add("warn", "TheTVDB", f"ID {ids['Tvdb']} da verificare: "
+                   "non esiste ancora un controllo automatico per questo provider.")
 
 
 ANILIST = "https://graphql.anilist.co"
@@ -234,7 +241,7 @@ def check_dataset(review, proposal, dataset):
 ICONS = {"ok": "✅", "warn": "⚠️", "bad": "❌", "info": "ℹ️"}
 VERDICTS = {
     "ok": "**Controlli superati.** Se ti convince, aggiungi l’etichetta `approvato`: l’abbinamento entrerà nell’elenco e arriverà a tutti.",
-    "doubt": "**Da guardare con attenzione.** Qualche controllo non torna o non si è potuto fare: verifica sui siti prima di approvare.",
+    "doubt": "**Da verificare.** Qualche controllo non torna o non si è potuto fare: verifica sui siti prima di approvare.",
     "impossible": "**Proposta impossibile**: viene chiusa automaticamente.",
     "duplicate": "**Già approvata**: la segnalazione viene chiusa.",
 }
@@ -260,6 +267,7 @@ def run_check(title, body, dataset, get=fetch, tmdb_key="", post=post_json):
     if review.verdict != "duplicate":
         card = check_animeclick(review, proposal.mapping, get)
         check_tmdb(review, proposal.mapping, card, get, tmdb_key)
+        flag_unchecked_tvdb(review, proposal.mapping)
         check_anilist(review, proposal.mapping, card, post)
     return review, comment(review, proposal)
 
